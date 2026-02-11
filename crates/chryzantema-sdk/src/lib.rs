@@ -1,8 +1,11 @@
 pub mod types;
-pub mod interface;
+pub mod traits;
+pub mod communication;
 
-pub use interface::Petal;
+pub use traits::Petal;
 pub use types::Types;
+pub use communication::{Event, send_event};
+
 
 #[cfg(test)]
 mod tests {

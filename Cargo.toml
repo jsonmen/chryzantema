@@ -1,13 +1,7 @@
-[package]
-name = "chryzantema"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-
 [workspace]
-members = [
-    "crates/chryzantema-core",
+members = ["blossoms/chz",
+    "crates/chryzantema-core", 
+    "crates/chryzantema-pm",
     "crates/chryzantema-sdk",
     "petals/*",
 ]

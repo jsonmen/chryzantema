@@ -1,0 +1,8 @@
+[package]
+name = "chryzantema-pm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ollama = {path = "../../petals/ollama"}
+chryzantema-sdk = {path = "../chryzantema-sdk"}

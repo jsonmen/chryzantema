@@ -2,7 +2,6 @@ use chryzantema_sdk::{Petal, Types};
 use serde::{Serialize, Deserialize};
 use reqwest::Client;
 use async_trait::async_trait;
-use anyhow::{self, Result};
 
 #[derive(Serialize)]
 struct OllamaRequest {
@@ -41,7 +40,7 @@ impl Petal for Ollama {
                 
                 Ok(Types::Message(response.response))
             },
-            _ => Ok(Types::Message("No response".to_string()))
+            //_ => Ok(Types::Message("No response".to_string()))
         }
 
     }

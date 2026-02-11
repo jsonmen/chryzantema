@@ -1,7 +1,9 @@
 [package]
-name = "chyzantema-sdk"
+name = "chryzantema-sdk"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anyhow = "1.0.101"
+async-trait = "0.1.89"
 serde = {version="1.0.228", features=["derive"]}

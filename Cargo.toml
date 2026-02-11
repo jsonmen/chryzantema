@@ -1,6 +1,15 @@
 [package]
-name = "chyzantema"
+name = "chryzantema"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+
+[workspace]
+members = [
+    "crates/chryzantema-core",
+    "crates/chryzantema-sdk",
+    "petals/*",
+]
+
+resolver = "2"

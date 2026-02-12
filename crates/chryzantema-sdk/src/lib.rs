@@ -4,7 +4,7 @@ pub mod communication;
 
 pub use traits::Petal;
 pub use types::Types;
-pub use communication::{Event, send_event};
+pub use communication::{Event, send_event, receive_event};
 
 
 #[cfg(test)]

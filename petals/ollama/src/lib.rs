@@ -11,8 +11,9 @@ struct OllamaRequest {
 }
 #[derive(Deserialize)]
 struct OllamaResponse {
-    response: String, // We only care about the "id" key
+    response: String, 
 }
+
 pub struct Ollama;
 impl Ollama {
     pub fn new() -> Self {

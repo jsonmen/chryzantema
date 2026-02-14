@@ -41,7 +41,7 @@ impl Petal for Ollama {
                 
                 Ok(Types::Message(response.response))
             },
-            //_ => Ok(Types::Message("No response".to_string()))
+            _ => Ok(Types::ErrorMessage("Wrong data type".to_string()))
         }
 
     }

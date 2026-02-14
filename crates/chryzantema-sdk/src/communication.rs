@@ -3,7 +3,7 @@ use crate::types::Types;
 use tokio::io::{AsyncWrite, AsyncWriteExt, AsyncRead, AsyncReadExt};
 
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Event {
     pub petal_name: String,
     pub event_name: String, // For the future where single petal has multiple events to handle

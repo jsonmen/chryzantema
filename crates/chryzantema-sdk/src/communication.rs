@@ -1,7 +1,6 @@
-use serde::{Serialize, Deserialize};
 use crate::types::Types;
-use tokio::io::{AsyncWrite, AsyncWriteExt, AsyncRead, AsyncReadExt};
-
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Event {
@@ -10,9 +9,9 @@ pub struct Event {
     pub payload: Types,
 }
 
-pub async fn send_event<W>(writer: &mut W, event: &Event) -> anyhow::Result<()> 
-where 
-    W: AsyncWrite + Unpin 
+pub async fn send_event<W>(writer: &mut W, event: &Event) -> anyhow::Result<()>
+where
+    W: AsyncWrite + Unpin,
 {
     let payload = serde_json::to_vec(&event)?;
     let len = payload.len() as u32;
@@ -22,9 +21,9 @@ where
     Ok(())
 }
 
-pub async fn receive_event<R>(reader: &mut R) -> anyhow::Result<Event> 
-where 
-    R: AsyncRead + Unpin 
+pub async fn receive_event<R>(reader: &mut R) -> anyhow::Result<Event>
+where
+    R: AsyncRead + Unpin,
 {
     let mut len_buf = [0u8; 4];
     reader.read_exact(&mut len_buf).await?;

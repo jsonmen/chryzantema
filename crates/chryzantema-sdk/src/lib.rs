@@ -1,11 +1,10 @@
-pub mod types;
-pub mod traits;
 pub mod communication;
+pub mod traits;
+pub mod types;
 
-pub use traits::Petal;
+pub use communication::{Event, receive_event, send_event};
+pub use traits::{Petal, PetalCli};
 pub use types::Types;
-pub use communication::{Event, send_event, receive_event};
-
 
 #[cfg(test)]
 mod tests {
@@ -14,5 +13,4 @@ mod tests {
     fn check_message() {
         println!("{:?}", Types::Message(String::from("Hello")));
     }
-
 }

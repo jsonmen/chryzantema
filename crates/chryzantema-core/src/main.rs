@@ -1,7 +1,7 @@
 use chryzantema_core::run_server;
 use chryzantema_pm::initialize_system;
-use tokio::sync::Mutex;
 use std::sync::Arc;
+use tokio::sync::Mutex;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<(), Box<dyn std::error::Error>> {

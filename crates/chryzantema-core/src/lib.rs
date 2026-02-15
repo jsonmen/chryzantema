@@ -6,8 +6,10 @@ use std::sync::Arc;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Mutex, oneshot};
 
-
-pub async fn run_server<P: AsRef<Path>>(path: P, pm: Arc<Mutex<PetalManager>>) -> anyhow::Result<()> {
+pub async fn run_server<P: AsRef<Path>>(
+    path: P,
+    pm: Arc<Mutex<PetalManager>>,
+) -> anyhow::Result<()> {
     if path.as_ref().exists() {
         fs::remove_file(&path)?;
     }
@@ -30,10 +32,10 @@ pub async fn handle_connection(
     pm: Arc<Mutex<PetalManager>>,
 ) -> anyhow::Result<()> {
     let (mut reader, mut writer) = stream.split();
-    
+
     loop {
         let event = receive_event(&mut reader).await?;
-        
+
         let (res_tx, res_rx) = oneshot::channel();
 
         let petal_sender = {
@@ -56,4 +58,3 @@ pub async fn handle_connection(
         }
     }
 }
-

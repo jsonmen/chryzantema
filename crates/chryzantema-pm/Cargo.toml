@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 ollama = {path = "../../petals/ollama"}
+candle = {path = "../../petals/candle"}
 chryzantema-sdk = {path = "../chryzantema-sdk"}
 tokio = { version = "1.49.0", features = ["full"] }
 clap = "4.5.58"

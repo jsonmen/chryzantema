@@ -1,15 +1,14 @@
-use async_trait::async_trait;
-use chryzantema_sdk::{Event, Petal, PetalCli, Types};
 use anyhow::anyhow;
-use candle_core::{Device, Tensor};
+use async_trait::async_trait;
+use candle_core::{Device, IndexOp, Tensor};
 use candle_transformers::generation::LogitsProcessor;
-use candle_transformers::models::llama::{Llama, LlamaConfig};
-use hf_hub::api::tokio::Api;
+use candle_transformers::models::phi3::{self, Model};
+use chryzantema_sdk::{Event, Petal, PetalCli, Types};
 use tokenizers::Tokenizer;
 
 pub struct Candle {
     pub device: Device,
-    pub model: Option<Llama>,
+    pub model: Option<Model>,
     pub tokenizer: Option<Tokenizer>,
     pub logits_processor: LogitsProcessor,
     pub default_model: String,
@@ -20,12 +19,12 @@ pub struct Candle {
 impl Default for Candle {
     fn default() -> Self {
         Self {
-            device: Device::Cpu,
+            device: Device::cuda_if_available(0).unwrap_or(Device::Cpu),
             model: None,
             tokenizer: None,
             logits_processor: LogitsProcessor::new(1337, Some(0.7), None),
-            default_model: "TinyLlama/TinyLlama-1.1B-Chat-v1.0".to_string(),
-            eos_token_id: 2, 
+            default_model: "microsoft/Phi-3-mini-4k-instruct".to_string(),
+            eos_token_id: 32000,
             max_tokens: 100,
         }
     }
@@ -34,35 +33,38 @@ impl Default for Candle {
 impl Candle {
     pub async fn load_model(&mut self, repo_id: Option<String>) -> anyhow::Result<()> {
         let repo_id = repo_id.unwrap_or(self.default_model.clone());
-        println!("Loading model: {}...", repo_id);
-        
-        let api = Api::new()?;
+        let api = hf_hub::api::tokio::ApiBuilder::new()
+            .with_endpoint("https://huggingface.co".to_string())
+            .with_progress(true)
+            .build()?;
         let repo = api.model(repo_id);
 
         let tokenizer_path = repo.get("tokenizer.json").await?;
         let config_path = repo.get("config.json").await?;
-        let weights_path = repo.get("model.safetensors").await?;
+
+        let weights_paths = vec![
+            repo.get("model-00001-of-00002.safetensors").await?,
+            repo.get("model-00002-of-00002.safetensors").await?,
+        ];
 
         let tokenizer = Tokenizer::from_file(tokenizer_path).map_err(anyhow::Error::msg)?;
-        
-        if let Some(token_id) = tokenizer.token_to_id("</s>") {
-            self.eos_token_id = token_id;
-        }
         self.tokenizer = Some(tokenizer);
 
         let config_str = std::fs::read_to_string(config_path)?;
-        let config: LlamaConfig = serde_json::from_str(&config_str)?;
+        let config: phi3::Config = serde_json::from_str(&config_str)?;
 
-        let vb = unsafe {
-            candle_nn::VarBuilder::from_mmaped_safetensors(
-                &[weights_path],
-                candle_core::DType::F32,
-                &self.device,
-            )?
+        let dtype = if self.device.is_cuda() {
+            candle_core::DType::F16
+        } else {
+            candle_core::DType::F32
         };
 
-        self.model = Some(Llama::load(vb, &config)?);
-        println!("Model loaded successfully!");
+        let vb = unsafe {
+            candle_nn::VarBuilder::from_mmaped_safetensors(&weights_paths, dtype, &self.device)?
+        };
+
+        self.model = Some(Model::new(&config, vb)?);
+        println!("Phi-3 loaded from {} shards!", weights_paths.len());
 
         Ok(())
     }
@@ -86,43 +88,50 @@ impl Petal for Candle {
                     _ => return Err(anyhow!("Invalid payload for ask")),
                 };
 
-                let model = self.model.as_mut()
-                    .ok_or_else(|| anyhow!("Model isn't loaded. Use 'chz candle load <repo>'."))?;
-                
-                let tokenizer = self.tokenizer.as_ref()
-                    .ok_or_else(|| anyhow!("Tokenizer isn't loaded."))?;
+                let model = self
+                    .model
+                    .as_mut()
+                    .ok_or_else(|| anyhow!("Model not loaded"))?;
+                let tokenizer = self
+                    .tokenizer
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("Tokenizer not loaded"))?;
 
-                let tokens = tokenizer.encode(prompt, true)
-                    .map_err(|e| anyhow!(e))?;
-                
+                let prompt = format!("<|user|>\n{}<|end|>\n<|assistant|>\n", prompt);
+                let tokens = tokenizer.encode(prompt, true).map_err(|e| anyhow!(e))?;
                 let mut token_ids = tokens.get_ids().to_vec();
+                let prompt_len = token_ids.len();
 
-                let mut generated_text = String::new();
-                
-                for _ in 0..self.max_tokens {
-                    let input = Tensor::new(&token_ids[..], &self.device)?.unsqueeze(0)?;
-                    let logits = model.forward(&input)?;
-                    
-                    let logits = logits.squeeze(0)?.to_dtype(candle_core::DType::F32)?;
-                    let start_at = token_ids.len().saturating_sub(1);
-                    let logits = logits.get(start_at)?;
+                let mut pos = 0;
+                for i in 0..self.max_tokens {
+                    let input_ids = if i == 0 {
+                        &token_ids[..]
+                    } else {
+                        &token_ids[token_ids.len() - 1..]
+                    };
 
-                    let next_token = self.logits_processor.sample(&logits)?;
+                    let input = Tensor::new(input_ids, &self.device)?.unsqueeze(0)?;
+
+                    let logits = model.forward(&input, pos)?;
+
+                    let last_logit = logits.flatten_all()?.to_dtype(candle_core::DType::F32)?;
+
+                    let next_token = self.logits_processor.sample(&last_logit)?;
+                    pos += input_ids.len();
 
                     if next_token == self.eos_token_id {
                         break;
                     }
 
-                    let word = tokenizer.decode(&[next_token], true)
-                          .map_err(|e| anyhow!(e))?;
-                          
-                    generated_text.push_str(&word);
                     token_ids.push(next_token);
                 }
 
-                Ok(Types::Message(generated_text))
+                let Ok(response) = tokenizer.decode(&token_ids[prompt_len..], true) else {
+                    panic!("Tokenizer Error")
+                };
+                Ok(Types::Message(response))
             }
-            _ => Ok(Types::ErrorMessage("Unknown command".to_string())),
+            _ => Ok(Types::ErrorMessage("Unknown event name".to_string())),
         }
     }
 
@@ -144,17 +153,20 @@ impl PetalCli for CandleCli {
 
     fn handle_matches(&self, matches: &clap::ArgMatches) -> Option<Event> {
         if let Some(matches) = matches.subcommand_matches("ask") {
-             let prompt = matches.get_one::<String>("prompt")?;
-             return Some(Event {
+            let prompt = matches.get_one::<String>("prompt")?;
+            return Some(Event {
                 petal_name: "candle".to_string(),
                 event_name: "ask".to_string(),
                 payload: Types::Message(prompt.clone()),
             });
         }
-        
+
         if let Some(matches) = matches.subcommand_matches("load") {
-            let repo = matches.get_one::<String>("repo").cloned().unwrap_or_default();
-            
+            let repo = matches
+                .get_one::<String>("repo")
+                .cloned()
+                .unwrap_or_default();
+
             return Some(Event {
                 petal_name: "candle".to_string(),
                 event_name: "load".to_string(),

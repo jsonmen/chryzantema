@@ -91,6 +91,7 @@ impl PetalCli for OllamaCli {
         Some(Event {
             petal_name: "ollama".to_string(),
             event_name: "get_response".to_string(),
+            model_name: None,
             payload: Types::Message(prompt.clone()),
         })
     }

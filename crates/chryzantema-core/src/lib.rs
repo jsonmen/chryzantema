@@ -73,6 +73,7 @@ pub async fn handle_connection(
             let response_event = Event {
                 petal_name: event.petal_name,
                 event_name: event.event_name,
+                model_name: event.model_name,
                 payload: response_payload,
             };
 

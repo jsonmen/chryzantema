@@ -7,6 +7,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 pub struct Event {
     pub petal_name: String,
     pub event_name: String,
+    pub model_name: Option<String>,
     pub payload: Types,
 }
 

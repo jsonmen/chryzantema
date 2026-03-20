@@ -3,6 +3,9 @@ pub use phi::Phi;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
+use minijinja::{context, Environment};
+use serde::{Deserialize, Serialize};
+use anyhow::{Result, Context};
 
 #[async_trait::async_trait]
 pub trait InferenceTextModel: Send {
@@ -30,20 +33,53 @@ impl Default for ModelManager {
         Self { models }
     }
 }
+pub struct ModelMeta {
+    pub repo: &'static str,
+    pub revision: &'static str,
+    pub model_file: &'static str,
+    pub tokenizer_file: &'static str,
+    pub chat_template: &'static str,
+}
 
-pub fn hub_load_safetensors(
-    repo: &hf_hub::api::sync::ApiRepo,
+#[derive(Serialize, Deserialize, Debug)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+pub fn apply_chat_template(
+    meta: &ModelMeta,
+    messages: Vec<ChatMessage>,
+    add_generation_prompt: bool,
+    eos_token: &str,
+) -> Result<String> {
+    let mut env = Environment::new();
+    
+    // We add the template to the environment
+    // In production, you might want to cache this 'env' to avoid re-parsing
+    env.add_template("chat", meta.chat_template)?;
+    let template = env.get_template("chat")?;
+
+    // Render the template with the provided context
+    let rendered = template.render(context! {
+        messages => messages,
+        add_generation_prompt => add_generation_prompt,
+        eos_token => eos_token,
+    }).context("Failed to render chat template")?;
+
+    Ok(rendered)
+}
+pub async fn hub_load_safetensors(
+    repo: &hf_hub::api::tokio::ApiRepo, 
     json_file: &str,
 ) -> anyhow::Result<Vec<std::path::PathBuf>> {
-    let json_path = repo.get(json_file).map_err(|e| anyhow::anyhow!(e))?;
+    let json_path = repo.get(json_file).await?; 
     let file = std::fs::File::open(json_path)?;
-    let json: serde_json::Value = serde_json::from_reader(&file).map_err(|e| anyhow::anyhow!(e))?;
+    let json: serde_json::Value = serde_json::from_reader(&file)?;
     
-    let weight_map = match json.get("weight_map") {
-        None => return Err(anyhow::anyhow!("no weight map")),
-        Some(serde_json::Value::Object(map)) => map,
-        Some(_) => return Err(anyhow::anyhow!("weight map is not a map")),
-    };
+    let weight_map = json.get("weight_map")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| anyhow::anyhow!("no valid weight map found"))?;
     
     let mut safetensors_files = std::collections::HashSet::new();
     for value in weight_map.values() {
@@ -54,7 +90,8 @@ pub fn hub_load_safetensors(
     
     let mut result = Vec::new();
     for v in safetensors_files {
-        let path = repo.get(&v).map_err(|e| anyhow::anyhow!(e))?;
+        // Note the .await here as well
+        let path = repo.get(&v).await?; 
         result.push(path);
     }
     

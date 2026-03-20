@@ -16,3 +16,5 @@ async-trait = "0.1"
 chryzantema-sdk = { path = "../../crates/chryzantema-sdk" }
 hf-hub = { version = "0.4.3", features = ["tokio"] }
 tokio = { version = "1.49.0", features = ["full"] }
+directories = "6.0.0"
+minijinja = { version = "2.18.0", features = ["loader"] }

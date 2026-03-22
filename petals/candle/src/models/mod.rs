@@ -39,6 +39,8 @@ pub struct ModelMeta {
     pub model_file: &'static str,
     pub tokenizer_file: &'static str,
     pub chat_template: &'static str,
+    pub config_file: Option<&'static str>,
+    pub context_len: usize,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

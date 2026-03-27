@@ -11,7 +11,7 @@ use llama_cpp_2::llama_batch::LlamaBatch;
 use std::fs;
 use clap::{FromArgMatches, Args, Command};
 use llama_cpp_2::llama_backend::LlamaBackend;
-use llama_cpp_2::model::{LlamaModel, params::{LlamaModelParams, LlamaSplitMode}, AddBos};
+use llama_cpp_2::model::{LlamaModel, params::{LlamaModelParams, LlamaSplitMode}, AddBos, LlamaChatTemplate, LlamaChatMessage};
 use llama_cpp_2::context::{LlamaContext, params::LlamaContextParams};
 use llama_cpp_2::sampling::LlamaSampler;
 use core::num::NonZeroU32;
@@ -147,7 +147,7 @@ impl ModelMeta {
             LlamaSampler::top_p(self.top_p, 1),
             LlamaSampler::min_p(self.min_p, 1),
             LlamaSampler::temp(self.temp),
-            LlamaSampler::greedy(),
+            LlamaSampler::dist(42),
         ])
     }
 }
@@ -194,24 +194,42 @@ impl Petal for LlamaCpp {
             Types::Message(message) => match event.event_name.as_str() {
                 "get_response" => {
                     if let Some(session) = &mut self.active_session {
-                        let result_text = session.with_mut(|mut fields| -> anyhow::Result<String> {
+                        let result_text = session.with_mut(|fields| -> anyhow::Result<String> {
                             let model = fields.active_model;
                             let sampler = &mut fields.active_sampler.0;
                             let ctx = &mut fields.active_context.0;
                             let n_past = fields.n_past;
+                            let template = LlamaChatTemplate::new("chatml")?;
+                            let chat_messages = {
+                                if *n_past == 0 {
+                                    vec![
+                                        LlamaChatMessage::new("system".to_string(), "You are a helpful, concise, and logical assistant. When a user greets you or asks a simple question, respond naturally. For complex tasks, use your internal reasoning to arrive at the answer, but always ensure the final response is clear and directly addresses the user.".to_string())?, // temp solution
+                                        LlamaChatMessage::new("user".to_string(), message)?,
+                                    ]
+                                } else {
+                                    vec![
+                                        LlamaChatMessage::new("user".to_string(), message)?
+                                    ]
+                                }
+                            };
+                            let prompt = model.apply_chat_template(&template, &chat_messages, true)?;
 
                             let tokens_list = model
-                                .str_to_token(&message, AddBos::Never)
-                                .with_context(|| format!("failed to tokenize '{message}'"))?;
+                                .str_to_token(&prompt, AddBos::Never)
+                                .with_context(|| format!("failed to tokenize prompt"))?;
 
-                            let mut batch = LlamaBatch::new(512, 1);
+                            let mut batch = LlamaBatch::new(2048, 1);
                             let last_index = (tokens_list.len() - 1) as i32;
+
+                            for &token in &tokens_list {
+                                sampler.accept(token);
+                            }
 
                             for (i, token) in (0_i32..).zip(tokens_list.into_iter()) {
                                 batch.add(token, *n_past + i, &[0], i == last_index)?;
                             }
 
-                            ctx.decode(&mut batch).with_context(|| "initial llama_decode() failed")?;
+                            ctx.decode(&mut batch).with_context(|| format!("initial llama_decode() failed, {}", ctx.n_ctx()) )?;
 
                             *n_past += batch.n_tokens();
 
@@ -219,11 +237,13 @@ impl Petal for LlamaCpp {
                             let mut response_text = String::new();
                             let n_ctx = ctx.n_ctx();
 
-                            while (*n_past).try_into().unwrap_or(0) <= n_ctx {
-                                let token = sampler.sample(ctx, batch.n_tokens() - 1);
+                            while (*n_past).try_into().unwrap_or(0) < n_ctx {
+                                let token = sampler.sample(ctx, -1);
                                 sampler.accept(token);
 
                                 if model.is_eog_token(token) {
+                                    let eog_string = model.token_to_piece(token, &mut decoder, true, None).unwrap_or_default();
+                                    println!("\n[DEBUG] Generation stopped by EOG token: '{}' (ID: {})", eog_string, token);
                                     break;
                                 }
 
@@ -232,7 +252,6 @@ impl Petal for LlamaCpp {
 
                                 batch.clear();
                                 batch.add(token, *n_past, &[0], true)?;
-
                                 ctx.decode(&mut batch).with_context(|| "failed to eval next token")?;
 
                                 *n_past += 1;
@@ -274,7 +293,7 @@ impl Petal for LlamaCpp {
                     self.active_session = Some(session);
                     Ok(Types::Message(message))
                 },
-                "unload" => {
+                "unload" | "create" => {
                     self.active_session = None;
                     Ok(Types::Message(message))
                 },
@@ -334,13 +353,26 @@ impl PetalCli for LlamaCppCli {
             // 3. Download the .gguf file using the hf-hub API
             let api = Api::new().ok()?;
             let hf_repo = api.model(repo_id.to_string());
-            let downloaded_path = tokio::task::block_in_place(|| {
+
+            let download_result = tokio::task::block_in_place(|| {
                 handle.block_on(async {
-                    hf_repo.get(filename).await.unwrap()
+                    hf_repo.get(filename).await // <-- Removed .unwrap()
                 })
             });
 
-            // 4. Overwrite the blank path with the resulting local path
+            let downloaded_path = match download_result {
+                Ok(path) => path,
+                Err(err) => {
+                    eprintln!("❌ Error downloading from Hugging Face: {err}");
+                    return Some(Event {
+                        petal_name: "llama-cpp".to_string(),
+                        event_name: "create".to_string(),
+                        model_name: Some(model_name.clone()),
+                        payload: Types::Message(format!("Model download timed out or failed: {err}")),
+                    });
+                }
+            };
+
             meta.path = downloaded_path;
 
             // 5. Get system-native config folder using directories crate

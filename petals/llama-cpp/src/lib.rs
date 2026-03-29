@@ -24,6 +24,8 @@ pub struct ModelMeta {
     path: PathBuf,
     #[arg(long)]
     context_size: Option<u32>,
+    #[arg(long, default_value_t = String::from("You are helpful assistant"))]
+    system_prompt: String,
     #[arg(long)]
     flash_attn: Option<i32>,
     #[arg(long, default_value_t = 0)]
@@ -70,6 +72,8 @@ pub struct ModelMeta {
     grammar: Option<String>,
     #[arg(long, default_value_t = false)]
     ignore_eos: bool,
+    #[arg(long, default_value_t = String::from("chatml"))]
+    chat_template_name: String, 
 }
 fn get_config_path() -> anyhow::Result<PathBuf>  {
     if let Some(proj_dirs) = ProjectDirs::from("com", "jsonmen", "chryzantema") {
@@ -93,9 +97,9 @@ impl ModelMeta {
             HashMap::new()
         };
         models
-        .get(model_name)
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("Model '{}' isn't created", model_name))
+            .get(model_name)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Model '{}' isn't created", model_name))
     }
     fn get_model_params(&self) -> LlamaModelParams {
         let mut params = LlamaModelParams::default()
@@ -136,6 +140,7 @@ impl ModelMeta {
         params
     }
     fn get_sampler(&self) -> LlamaSampler {
+        println!("Sampler Params: {:?}", vec![self.repeat_last_n as f32, self.repeat_penalty, self.frequency_penalty, self.presence_penalty, self.top_k as f32, self.top_p, self.min_p, self.temp, 42f32]);
         LlamaSampler::chain_simple([
             LlamaSampler::penalties(
                 self.repeat_last_n as i32,
@@ -168,6 +173,7 @@ pub struct LlamaSession {
     pub active_model: LlamaModel,
     pub active_config: ModelMeta,
     pub active_sampler: LlamaSamplerSend,
+    pub history: Vec<LlamaChatMessage>,
     pub n_past: i32,
     #[borrows(active_model)]
     #[not_covariant] 
@@ -194,73 +200,65 @@ impl Petal for LlamaCpp {
             Types::Message(message) => match event.event_name.as_str() {
                 "get_response" => {
                     if let Some(session) = &mut self.active_session {
-                        let result_text = session.with_mut(|fields| -> anyhow::Result<String> {
+                        let result_text = session.with_mut(|mut fields| -> anyhow::Result<String> {
                             let model = fields.active_model;
                             let sampler = &mut fields.active_sampler.0;
                             let ctx = &mut fields.active_context.0;
-                            let n_past = fields.n_past;
-                            let template = LlamaChatTemplate::new("chatml")?;
-                            let chat_messages = {
-                                if *n_past == 0 {
-                                    vec![
-                                        LlamaChatMessage::new("system".to_string(), "You are a helpful, concise, and logical assistant. When a user greets you or asks a simple question, respond naturally. For complex tasks, use your internal reasoning to arrive at the answer, but always ensure the final response is clear and directly addresses the user.".to_string())?, // temp solution
-                                        LlamaChatMessage::new("user".to_string(), message)?,
-                                    ]
-                                } else {
-                                    vec![
-                                        LlamaChatMessage::new("user".to_string(), message)?
-                                    ]
-                                }
-                            };
-                            let prompt = model.apply_chat_template(&template, &chat_messages, true)?;
+                            let n_past = &mut fields.n_past;
+                            let history = fields.history;
+                            let config = fields.active_config;
 
-                            let tokens_list = model
-                                .str_to_token(&prompt, AddBos::Never)
-                                .with_context(|| format!("failed to tokenize prompt"))?;
+                            let template = LlamaChatTemplate::new(&config.chat_template_name)?;
+
+                            if history.is_empty() {
+                                history.push(LlamaChatMessage::new("system".to_string(), config.system_prompt.clone())?);
+                            }
+                            history.push(LlamaChatMessage::new("user".to_string(), message)?);
+
+                            let prompt = model.apply_chat_template(&template, history, true)?;
+
+                            let tokens = model.str_to_token(&prompt, AddBos::Never)
+                                .with_context(|| "failed to tokenize prompt")?;
 
                             let mut batch = LlamaBatch::new(2048, 1);
-                            let last_index = (tokens_list.len() - 1) as i32;
+                            let last_index = tokens.len() - 1;
 
-                            for &token in &tokens_list {
+                            for (i, &token) in tokens.iter().enumerate() {
                                 sampler.accept(token);
+                                batch.add(token, **n_past + i as i32, &[0], i == last_index)?;
                             }
 
-                            for (i, token) in (0_i32..).zip(tokens_list.into_iter()) {
-                                batch.add(token, *n_past + i, &[0], i == last_index)?;
-                            }
-
-                            ctx.decode(&mut batch).with_context(|| format!("initial llama_decode() failed, {}", ctx.n_ctx()) )?;
-
-                            *n_past += batch.n_tokens();
+                            ctx.clear_kv_cache(); // temp solution
+                            ctx.decode(&mut batch).with_context(|| format!("initial decode failed, n_ctx: {}", ctx.n_ctx()))?;
+                            **n_past += batch.n_tokens();
 
                             let mut decoder = encoding_rs::UTF_8.new_decoder();
                             let mut response_text = String::new();
                             let n_ctx = ctx.n_ctx();
 
-                            while (*n_past).try_into().unwrap_or(0) < n_ctx {
-                                let token = sampler.sample(ctx, -1);
-                                sampler.accept(token);
+                            while (**n_past).try_into().unwrap_or(0) < n_ctx {
+                                let next_token = sampler.sample(ctx, batch.n_tokens() - 1);
+                                sampler.accept(next_token);
 
-                                if model.is_eog_token(token) {
-                                    let eog_string = model.token_to_piece(token, &mut decoder, true, None).unwrap_or_default();
-                                    println!("\n[DEBUG] Generation stopped by EOG token: '{}' (ID: {})", eog_string, token);
+                                if model.is_eog_token(next_token) {
                                     break;
-                                }
-
-                                let output_piece = model.token_to_piece(token, &mut decoder, true, None)?;
+                                } 
+                                let output_piece = model.token_to_piece(next_token, &mut decoder, true, None)?;
                                 response_text.push_str(&output_piece);
-
                                 batch.clear();
-                                batch.add(token, *n_past, &[0], true)?;
+                                batch.add(next_token, **n_past, &[0], true)?;
                                 ctx.decode(&mut batch).with_context(|| "failed to eval next token")?;
-
-                                *n_past += 1;
+                                **n_past += 1;
                             }
+                            println!("N Context: {}, N Past: {}", n_ctx, **n_past);
 
+                            history.push(LlamaChatMessage::new("assistant".to_string(), response_text.clone())?);
+                            println!("[DEBUG] Full Prompt: {:?}", model.apply_chat_template(&template, history, true)); 
                             Ok(response_text)
                         })?;
 
                         return Ok(Types::Message(result_text));
+
                     } else {
                         return Ok(Types::ErrorMessage("No session loaded".to_string()));
                     }
@@ -268,19 +266,20 @@ impl Petal for LlamaCpp {
                 "load" => {
                     let model_name = event.model_name.ok_or_else(|| anyhow::anyhow!("Model isn't provided"))?;
                     let model_meta = ModelMeta::get_model_meta_from_config(&model_name)?;
+
+                    // FIX: Use your carefully crafted config methods!
                     let model_params = model_meta.get_model_params();
                     let ctx_params = model_meta.get_ctx_params();
                     let sampler = LlamaSamplerSend(model_meta.get_sampler());
 
                     let model = LlamaModel::load_from_file(&self.backend, model_meta.path.clone(), &model_params)?;
-
-                    // We need a reference to the backend that can be moved into the closure
                     let backend_ref = &self.backend;
 
                     let session = LlamaSessionBuilder {
                         active_model: model,
                         active_config: model_meta,
                         active_sampler: sampler,
+                        history: Vec::new(),
                         n_past: 0,
                         active_context_builder: move |model_ref| {
                             let ctx = model_ref
@@ -293,10 +292,17 @@ impl Petal for LlamaCpp {
                     self.active_session = Some(session);
                     Ok(Types::Message(message))
                 },
-                "unload" | "create" => {
+                "unload" => {
                     self.active_session = None;
                     Ok(Types::Message(message))
                 },
+                "create" => {
+                    Ok(Types::Message(message))
+                },
+                "create_failed" => {
+                    Ok(Types::ErrorMessage(message))
+                },
+
                 _ => Ok(Types::ErrorMessage("Wrong event name".to_string())),
             },
             _ => Ok(Types::ErrorMessage("Wrong data type".to_string())),
@@ -315,12 +321,34 @@ pub struct LlamaCppCli;
 impl PetalCli for LlamaCppCli {
     /// Defines the 'llama-cpp' subcommand for the main CLI
     fn build_command(&self) -> Command {
-        let mut create_subcommand = Command::new("create").args([
-            clap::Arg::new("model_name").required(true).help("Internal model name"),
-            clap::Arg::new("repo").required(true).help("HuggingFace repo name 'username/repo_name'"),
-            clap::Arg::new("filename").required(true).help("path to .gguf file in repo"),
+        let mut create_subcommand = Command::new("create")
+            .about("Create a model entry from a remote repo or local path")
+            .args([
+                clap::Arg::new("model_name")
+                .required(true)
+                .help("Internal identifier for the model"),
 
-        ]);
+                // HuggingFace Args
+                clap::Arg::new("repo")
+                .long("repo")
+                .help("HuggingFace repo: 'username/repo_name'"),
+
+                clap::Arg::new("filename")
+                .long("filename")
+                .help("The .gguf filename in the HF repo")
+                .requires("repo"), // filename needs repo
+
+                // Local Path Arg
+                clap::Arg::new("path")
+                .long("path")
+                .help("Direct path to a local .gguf file")
+                .conflicts_with("repo"), // path cannot be used with repo
+            ])
+                // This group ensures that the user provides either --path OR --repo
+                .group(clap::ArgGroup::new("input_source")
+                    .args(["path", "repo"])
+                    .required(true));
+
         create_subcommand = ModelMeta::augment_args(create_subcommand);
 
         Command::new("llama-cpp")
@@ -342,48 +370,55 @@ impl PetalCli for LlamaCppCli {
     fn handle_matches(&self, matches: &clap::ArgMatches) -> Option<Event> {
         let handle = Handle::current();
         if let Some(create_matches) = matches.subcommand_matches("create") {
-            // 1. Parse positional builder arguments
             let model_name = create_matches.get_one::<String>("model_name")?;
-            let repo_id = create_matches.get_one::<String>("repo")?;
-            let filename = create_matches.get_one::<String>("filename")?;
-
-            // 2. Parse fine-grained CLI parameters into the ModelMeta struct
             let mut meta = ModelMeta::from_arg_matches(create_matches).ok()?;
 
-            // 3. Download the .gguf file using the hf-hub API
-            let api = Api::new().ok()?;
-            let hf_repo = api.model(repo_id.to_string());
-
-            let download_result = tokio::task::block_in_place(|| {
-                handle.block_on(async {
-                    hf_repo.get(filename).await // <-- Removed .unwrap()
-                })
-            });
-
-            let downloaded_path = match download_result {
-                Ok(path) => path,
-                Err(err) => {
-                    eprintln!("❌ Error downloading from Hugging Face: {err}");
+            // Logic Switch: Local Path vs Remote Repo
+            let final_path = if let Some(local_path_str) = create_matches.get_one::<String>("path") {
+                let path = PathBuf::from(local_path_str);
+                if !path.exists() {
                     return Some(Event {
                         petal_name: "llama-cpp".to_string(),
-                        event_name: "create".to_string(),
+                        event_name: "create_failed".to_string(),
                         model_name: Some(model_name.clone()),
-                        payload: Types::Message(format!("Model download timed out or failed: {err}")),
+                        payload: Types::Message(format!("Local path does not exist: {}", local_path_str)),
                     });
+                }
+                path
+            } else {
+                // It's a HuggingFace repo (enforced by ArgGroup)
+                let repo_id = create_matches.get_one::<String>("repo")?;
+                let filename = create_matches.get_one::<String>("filename")?;
+
+                let api = Api::new().ok()?;
+                let hf_repo = api.model(repo_id.to_string());
+
+                let download_result = tokio::task::block_in_place(|| {
+                    handle.block_on(async { hf_repo.get(filename).await })
+                });
+
+                match download_result {
+                    Ok(path) => path,
+                    Err(err) => {
+                        return Some(Event {
+                            petal_name: "llama-cpp".to_string(),
+                            event_name: "create_failed".to_string(),
+                            model_name: Some(model_name.clone()),
+                            payload: Types::Message(format!("HF Download failed: {err}")),
+                        });
+                    }
                 }
             };
 
-            meta.path = downloaded_path;
+            // Assign the resolved path (local or downloaded) to meta
+            meta.path = final_path;
 
-            // 5. Get system-native config folder using directories crate
+            // Save to models.json (Logic remains the same)
             let proj_dirs = ProjectDirs::from("com", "jsonmen", "chryzantema")?;
             let config_dir = proj_dirs.config_dir();
-            if !config_dir.exists() {
-                fs::create_dir_all(config_dir).ok()?;
-            }
+            fs::create_dir_all(config_dir).ok()?;
             let file_path = config_dir.join("models.json");
 
-            // 6. Read existing state (or initialize a fresh map if file doesn't exist yet)
             let mut models: HashMap<String, ModelMeta> = if file_path.exists() {
                 let data = fs::read_to_string(&file_path).ok()?;
                 serde_json::from_str(&data).unwrap_or_default()
@@ -391,19 +426,15 @@ impl PetalCli for LlamaCppCli {
                 HashMap::new()
             };
 
-            // 7. Update models map using model_name as the Key
             models.insert(model_name.clone(), meta);
-
-            // 8. Serialize updated profile back to JSON
             let serialized = serde_json::to_string_pretty(&models).ok()?;
             fs::write(file_path, serialized).ok()?;
 
-            // Returning custom event assuming Event::ModelCreated is in your code
             return Some(Event {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "create".to_string(),
                 model_name: Some(model_name.clone()),
-                payload: Types::Message("Model is succefully created".to_string()),
+                payload: Types::Message("Model successfully registered".to_string()),
             });
         }
         if let Some(load_matches) = matches.subcommand_matches("load") {
@@ -437,6 +468,6 @@ impl PetalCli for LlamaCppCli {
                 payload: Types::Message(prompt.to_string()),
             });
         }
-    None
+        None
     } 
 }

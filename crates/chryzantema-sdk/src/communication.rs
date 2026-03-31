@@ -20,7 +20,6 @@ where
     // Convert the event to JSON bytes
     let payload = serde_json::to_vec(&event)?;
     let len = payload.len() as u32;
-    println!("\n|| Server Send: Len: {:?} ||\n", len);
 
     // Send the size first (framing), then the actual data
     writer.write_all(&len.to_be_bytes()).await?;
@@ -38,7 +37,6 @@ where
     let mut len_buf = [0u8; 4];
     reader.read_exact(&mut len_buf).await?;
     let len = u32::from_be_bytes(len_buf) as usize;
-    println!("\n|| Server Recieve: Len: {:?} ||\n", len);
 
     // Allocate exact buffer size and read the payload
     let mut payload = vec![0u8; len];

@@ -170,6 +170,7 @@ unsafe impl Sync for LlamaSamplerSend {}
 
 #[self_referencing]
 pub struct LlamaSession {
+    pub model_name: String,
     pub active_model: LlamaModel,
     pub active_config: ModelMeta,
     pub active_sampler: LlamaSamplerSend,
@@ -181,13 +182,15 @@ pub struct LlamaSession {
 }
 pub struct LlamaCpp {
     backend: LlamaBackend, 
-    active_session: Option<LlamaSession>,
+    active_sessions: HashMap<String, LlamaSession>,
+    default_model_key: Option<String>,
 }
 impl Default for LlamaCpp {
     fn default() -> Self {
         Self {
             backend: LlamaBackend::init().expect("Backend wasn't created"),
-            active_session: None,
+            active_sessions: HashMap::new(),
+            default_model_key: None,
         }
     }
 }
@@ -199,7 +202,10 @@ impl Petal for LlamaCpp {
         match event.payload {
             Types::Message(message) => match event.event_name.as_str() {
                 "get_response" => {
-                    if let Some(session) = &mut self.active_session {
+                    let target_model = event.model_name
+                        .or_else(|| self.default_model_key.clone()) 
+                        .ok_or_else(|| anyhow::anyhow!("No model specified and no default is set. Load a model first!"))?;
+                    if let Some(session) = &mut self.active_sessions.get_mut(&target_model) {
                         let result_text = session.with_mut(|mut fields| -> anyhow::Result<String> {
                             let model = fields.active_model;
                             let sampler = &mut fields.active_sampler.0;
@@ -209,14 +215,22 @@ impl Petal for LlamaCpp {
                             let config = fields.active_config;
 
                             let template = LlamaChatTemplate::new(&config.chat_template_name)?;
-
-                            if history.is_empty() {
+                            let is_history_empty = history.is_empty();
+                            
+                            if  is_history_empty {
                                 history.push(LlamaChatMessage::new("system".to_string(), config.system_prompt.clone())?);
                             }
                             history.push(LlamaChatMessage::new("user".to_string(), message)?);
 
-                            let prompt = model.apply_chat_template(&template, history, true)?;
+                            let prompt;
+                            if  is_history_empty {
+                                 prompt = model.apply_chat_template(&template, history, true)?;
+                            } else {
+                                let last_prompt = &history[history.len() - 1..];
+                                prompt = model.apply_chat_template(&template, last_prompt, true)?;
+                            }
 
+                    
                             let tokens = model.str_to_token(&prompt, AddBos::Never)
                                 .with_context(|| "failed to tokenize prompt")?;
 
@@ -228,7 +242,6 @@ impl Petal for LlamaCpp {
                                 batch.add(token, **n_past + i as i32, &[0], i == last_index)?;
                             }
 
-                            ctx.clear_kv_cache(); // temp solution
                             ctx.decode(&mut batch).with_context(|| format!("initial decode failed, n_ctx: {}", ctx.n_ctx()))?;
                             **n_past += batch.n_tokens();
 
@@ -250,10 +263,10 @@ impl Petal for LlamaCpp {
                                 ctx.decode(&mut batch).with_context(|| "failed to eval next token")?;
                                 **n_past += 1;
                             }
-                            println!("N Context: {}, N Past: {}", n_ctx, **n_past);
+                            // println!("N Context: {}, N Past: {}, seq 0: {}", n_ctx, **n_past, ctx.kv_cache_seq_pos_max(0));
 
                             history.push(LlamaChatMessage::new("assistant".to_string(), response_text.clone())?);
-                            println!("[DEBUG] Full Prompt: {:?}", model.apply_chat_template(&template, history, true)); 
+                            // println!("[DEBUG] Full Prompt: {:?}", model.apply_chat_template(&template, history, true)); 
                             Ok(response_text)
                         })?;
 
@@ -264,10 +277,13 @@ impl Petal for LlamaCpp {
                     }
                 },
                 "load" => {
-                    let model_name = event.model_name.ok_or_else(|| anyhow::anyhow!("Model isn't provided"))?;
+                    let model_name = event.model_name.ok_or_else(|| anyhow::anyhow!("Model name isn't provided"))?;
+                    if self.default_model_key.is_none() {
+                        self.default_model_key = Some(model_name.clone());
+                    }
+                    let mut in_session_name = model_name.clone();
                     let model_meta = ModelMeta::get_model_meta_from_config(&model_name)?;
 
-                    // FIX: Use your carefully crafted config methods!
                     let model_params = model_meta.get_model_params();
                     let ctx_params = model_meta.get_ctx_params();
                     let sampler = LlamaSamplerSend(model_meta.get_sampler());
@@ -276,6 +292,7 @@ impl Petal for LlamaCpp {
                     let backend_ref = &self.backend;
 
                     let session = LlamaSessionBuilder {
+                        model_name: model_name.clone(),
                         active_model: model,
                         active_config: model_meta,
                         active_sampler: sampler,
@@ -288,13 +305,23 @@ impl Petal for LlamaCpp {
                             LlamaContextSend(ctx)
                         },
                     }.build();
+                    let mut i = 1;
 
-                    self.active_session = Some(session);
+                    while self.active_sessions.contains_key(&in_session_name) {
+                        in_session_name = format!("{}--{}", &model_name, i);
+                        i += 1;
+                    }
+
+                    self.active_sessions.insert(in_session_name, session);
                     Ok(Types::Message(message))
                 },
                 "unload" => {
-                    self.active_session = None;
-                    Ok(Types::Message(message))
+                    let model_name = event.model_name.ok_or_else(|| anyhow::anyhow!("Model name isn't provided"))?;
+                    if let Some(_) = self.active_sessions.remove(&model_name) {
+                        Ok(Types::Message(message))
+                    } else {
+                        Ok(Types::ErrorMessage(format!("No model with name '{}' within session", model_name)))
+                    }
                 },
                 "create" => {
                     Ok(Types::Message(message))
@@ -302,10 +329,55 @@ impl Petal for LlamaCpp {
                 "create_failed" => {
                     Ok(Types::ErrorMessage(message))
                 },
+                "get_models" => {
+                    if self.active_sessions.is_empty() {
+                        return Ok(Types::ErrorMessage("No active model in this session".to_string()));
+                    }
+
+                    let formatted_entries: Vec<(String, String)> = self.active_sessions
+                        .iter()
+                        .map(|(k, v)| {
+                            let mut display_key = k.to_string();
+
+                            // Check if this is the default model
+                            if Some(k) == self.default_model_key.as_ref() {
+                                display_key.push_str(" (default)");
+                            }
+
+                            (display_key, v.borrow_model_name().clone())
+                        })
+                    .collect();
+
+                    let max_key_len = formatted_entries
+                        .iter()
+                        .map(|(k, _)| k.len())
+                        .max()
+                        .unwrap_or(0)
+                        .max("Model in-session name".len()); 
+                    // Build the String buffer
+                    let mut output = String::new();
+
+                    // Header
+                    output.push_str(&format!("{:width$} | {}\n", "Model in-session name", "Model config name", width = max_key_len));
+
+                    // Separator line (e.g., "----------+-------")
+                    output.push_str(&"-".repeat(max_key_len));
+                    output.push_str("-+-");
+                    output.push_str(&"-".repeat("Model config name".len()));
+                    output.push_str("\n");
+
+                    // Rows
+                    for (k, v) in formatted_entries {
+                        output.push_str(&format!("{:width$} | {}\n", k, v, width = max_key_len));
+                    }
+
+                    Ok(Types::Message(output))
+                }
 
                 _ => Ok(Types::ErrorMessage("Wrong event name".to_string())),
             },
-            _ => Ok(Types::ErrorMessage("Wrong data type".to_string())),
+            Types::ErrorMessage(error_message) => Ok(Types::ErrorMessage(error_message)),
+            //_ => Ok(Types::ErrorMessage("Wrong data type".to_string())),
         }
     }
 
@@ -360,9 +432,11 @@ impl PetalCli for LlamaCppCli {
                 clap::Command::new("unload").arg(
                     clap::Arg::new("model_name").required(true).help("Name of the model to unload")
                 ),
-                clap::Command::new("ask").arg(
-                    clap::Arg::new("prompt").required(true).help("Prompt")
-                ),
+                clap::Command::new("ask").args([
+                    clap::Arg::new("prompt").required(true).help("Prompt"),
+                    clap::Arg::new("model").help("Name of the model to respond"),
+                ]),
+                clap::Command::new("list")//.help("List of avaiable models in session")
             ])
     }
 
@@ -461,11 +535,21 @@ impl PetalCli for LlamaCppCli {
         if let Some(ask_matches) = matches.subcommand_matches("ask") {
             let prompt = ask_matches.get_one::<String>("prompt")?;
 
+            let model_name = ask_matches.get_one::<String>("model").cloned();
+
             return Some(Event {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "get_response".to_string(),
-                model_name: None,
+                model_name,
                 payload: Types::Message(prompt.to_string()),
+            });
+        }
+        if let Some(_) = matches.subcommand_matches("list") {
+            return Some(Event {
+                petal_name: "llama-cpp".to_string(),
+                event_name: "get_models".to_string(),
+                model_name: None,
+                payload: Types::Message(String::new()),
             });
         }
         None

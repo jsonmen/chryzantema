@@ -1,19 +1,39 @@
-use crate::types::Types;
+use crate::{Event, Types, EventKind};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-/// Represents a single unit of communication between the CLI and the Core.
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Event {
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ToolEvent {
     pub petal_name: String,
     pub event_name: String,
-    pub model_name: Option<String>,
     pub payload: Types,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct LlmEvent {
+    pub petal_name: String,
+    pub event_name: String,
+    pub model_name: String,
+    pub payload: Types,
+}
+
+impl Event for ToolEvent {}
+impl Event for LlmEvent {}
+
+impl Into<EventKind> for LlmEvent {
+    fn into(self) -> EventKind {
+        EventKind::AiEvent(self)
+    }
+}
+impl Into<EventKind> for ToolEvent {
+    fn into(self) -> EventKind {
+        EventKind::ToolEvent(self)
+    }
 }
 
 /// Serializes and sends an event over an asynchronous stream.
 /// It uses a 4-byte big-endian length prefix so the receiver knows how much to read.
-pub async fn send_event<W>(writer: &mut W, event: &Event) -> anyhow::Result<()>
+pub async fn send_event<W>(writer: &mut W, event: &EventKind) -> anyhow::Result<()>
 where
     W: AsyncWrite + Unpin,
 {
@@ -29,7 +49,7 @@ where
 
 /// Receives and deserializes an event from an asynchronous stream.
 /// It first reads the 4-byte header to determine the incoming message size.
-pub async fn receive_event<R>(reader: &mut R) -> anyhow::Result<Event>
+pub async fn receive_event<R>(reader: &mut R) -> anyhow::Result<EventKind>
 where
     R: AsyncRead + Unpin,
 {

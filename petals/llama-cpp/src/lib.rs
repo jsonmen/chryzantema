@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use anyhow::{bail, Context};
-use chryzantema_sdk::{Event, Petal, PetalCli, Types};
+use chryzantema_sdk::{LlmEvent, EventKind, Petal, PetalCli, Types, PetalKind};
 use hf_hub::api::tokio::Api;
 use std::path::PathBuf;
 use directories::ProjectDirs;
@@ -198,191 +198,204 @@ impl Default for LlamaCpp {
 #[async_trait]
 impl Petal for LlamaCpp {
     /// Routes incoming system events to specific Ollama logic
-    async fn handle_event(&mut self, event: Event) -> anyhow::Result<Types> {
-        match event.payload {
-            Types::Message(message) => match event.event_name.as_str() {
-                "get_response" => {
-                    let target_model = event.model_name
-                        .or_else(|| self.default_model_key.clone()) 
-                        .ok_or_else(|| anyhow::anyhow!("No model specified and no default is set. Load a model first!"))?;
-                    if let Some(session) = &mut self.active_sessions.get_mut(&target_model) {
-                        let result_text = session.with_mut(|mut fields| -> anyhow::Result<String> {
-                            let model = fields.active_model;
-                            let sampler = &mut fields.active_sampler.0;
-                            let ctx = &mut fields.active_context.0;
-                            let n_past = &mut fields.n_past;
-                            let history = fields.history;
-                            let config = fields.active_config;
+    async fn handle_event(&mut self, event: EventKind) -> anyhow::Result<Types> {
+        match event {
+            EventKind::AiEvent(ai_event) => {
+                match ai_event.payload {
+                    Types::ChatMessage {role, message} => match ai_event.event_name.as_str() {
+                        "ask" => {
+                            let target_model = {
+                                if &ai_event.model_name == "default" {
+                                    &self.default_model_key.clone().ok_or_else(|| anyhow::anyhow!("No model loaded within session"))?
+                                } else {
+                                    &ai_event.model_name
+                                }
+                            };
+                            if let Some(session) = &mut self.active_sessions.get_mut(target_model) {
+                                let result_text = session.with_mut(|mut fields| -> anyhow::Result<String> {
+                                    let model = fields.active_model;
+                                    let sampler = &mut fields.active_sampler.0;
+                                    let ctx = &mut fields.active_context.0;
+                                    let n_past = &mut fields.n_past;
+                                    let history = fields.history;
+                                    let config = fields.active_config;
 
-                            let template = LlamaChatTemplate::new(&config.chat_template_name)?;
-                            let is_history_empty = history.is_empty();
-                            
-                            if  is_history_empty {
-                                history.push(LlamaChatMessage::new("system".to_string(), config.system_prompt.clone())?);
-                            }
-                            history.push(LlamaChatMessage::new("user".to_string(), message)?);
+                                    let template = LlamaChatTemplate::new(&config.chat_template_name)?;
+                                    let is_history_empty = history.is_empty();
 
-                            let prompt;
-                            if  is_history_empty {
-                                 prompt = model.apply_chat_template(&template, history, true)?;
+                                    if  is_history_empty {
+                                        history.push(LlamaChatMessage::new("system".to_string(), config.system_prompt.clone())?);
+                                    }
+                                    history.push(LlamaChatMessage::new(role, message)?);
+
+                                    let prompt;
+                                    if  is_history_empty {
+                                        prompt = model.apply_chat_template(&template, history, true)?;
+                                    } else {
+                                        let last_prompt = &history[history.len() - 1..];
+                                        prompt = model.apply_chat_template(&template, last_prompt, true)?;
+                                    }
+
+
+                                    let tokens = model.str_to_token(&prompt, AddBos::Never)
+                                        .with_context(|| "failed to tokenize prompt")?;
+
+                                    let mut batch = LlamaBatch::new(2048, 1);
+                                    let last_index = tokens.len() - 1;
+
+                                    for (i, &token) in tokens.iter().enumerate() {
+                                        sampler.accept(token);
+                                        batch.add(token, **n_past + i as i32, &[0], i == last_index)?;
+                                    }
+
+                                    ctx.decode(&mut batch).with_context(|| format!("initial decode failed, n_ctx: {}", ctx.n_ctx()))?;
+                                    **n_past += batch.n_tokens();
+
+                                    let mut decoder = encoding_rs::UTF_8.new_decoder();
+                                    let mut response_text = String::new();
+                                    let n_ctx = ctx.n_ctx();
+
+                                    while (**n_past).try_into().unwrap_or(0) < n_ctx {
+                                        let next_token = sampler.sample(ctx, batch.n_tokens() - 1);
+                                        sampler.accept(next_token);
+
+                                        if model.is_eog_token(next_token) {
+                                            break;
+                                        } 
+                                        let output_piece = model.token_to_piece(next_token, &mut decoder, true, None)?;
+                                        response_text.push_str(&output_piece);
+                                        batch.clear();
+                                        batch.add(next_token, **n_past, &[0], true)?;
+                                        ctx.decode(&mut batch).with_context(|| "failed to eval next token")?;
+                                        **n_past += 1;
+                                    }
+                                    // println!("N Context: {}, N Past: {}, seq 0: {}", n_ctx, **n_past, ctx.kv_cache_seq_pos_max(0));
+
+                                    history.push(LlamaChatMessage::new("assistant".to_string(), response_text.clone())?);
+                                    // println!("[DEBUG] Full Prompt: {:?}", model.apply_chat_template(&template, history, true)); 
+                                    Ok(response_text)
+                                })?;
+
+                                return Ok(Types::Message(result_text));
+
                             } else {
-                                let last_prompt = &history[history.len() - 1..];
-                                prompt = model.apply_chat_template(&template, last_prompt, true)?;
+                                return Ok(Types::ErrorMessage("No session loaded".to_string()));
                             }
-
-                    
-                            let tokens = model.str_to_token(&prompt, AddBos::Never)
-                                .with_context(|| "failed to tokenize prompt")?;
-
-                            let mut batch = LlamaBatch::new(2048, 1);
-                            let last_index = tokens.len() - 1;
-
-                            for (i, &token) in tokens.iter().enumerate() {
-                                sampler.accept(token);
-                                batch.add(token, **n_past + i as i32, &[0], i == last_index)?;
-                            }
-
-                            ctx.decode(&mut batch).with_context(|| format!("initial decode failed, n_ctx: {}", ctx.n_ctx()))?;
-                            **n_past += batch.n_tokens();
-
-                            let mut decoder = encoding_rs::UTF_8.new_decoder();
-                            let mut response_text = String::new();
-                            let n_ctx = ctx.n_ctx();
-
-                            while (**n_past).try_into().unwrap_or(0) < n_ctx {
-                                let next_token = sampler.sample(ctx, batch.n_tokens() - 1);
-                                sampler.accept(next_token);
-
-                                if model.is_eog_token(next_token) {
-                                    break;
-                                } 
-                                let output_piece = model.token_to_piece(next_token, &mut decoder, true, None)?;
-                                response_text.push_str(&output_piece);
-                                batch.clear();
-                                batch.add(next_token, **n_past, &[0], true)?;
-                                ctx.decode(&mut batch).with_context(|| "failed to eval next token")?;
-                                **n_past += 1;
-                            }
-                            // println!("N Context: {}, N Past: {}, seq 0: {}", n_ctx, **n_past, ctx.kv_cache_seq_pos_max(0));
-
-                            history.push(LlamaChatMessage::new("assistant".to_string(), response_text.clone())?);
-                            // println!("[DEBUG] Full Prompt: {:?}", model.apply_chat_template(&template, history, true)); 
-                            Ok(response_text)
-                        })?;
-
-                        return Ok(Types::Message(result_text));
-
-                    } else {
-                        return Ok(Types::ErrorMessage("No session loaded".to_string()));
-                    }
-                },
-                "load" => {
-                    let model_name = event.model_name.ok_or_else(|| anyhow::anyhow!("Model name isn't provided"))?;
-                    if self.default_model_key.is_none() {
-                        self.default_model_key = Some(model_name.clone());
-                    }
-                    let mut in_session_name = model_name.clone();
-                    let model_meta = ModelMeta::get_model_meta_from_config(&model_name)?;
-
-                    let model_params = model_meta.get_model_params();
-                    let ctx_params = model_meta.get_ctx_params();
-                    let sampler = LlamaSamplerSend(model_meta.get_sampler());
-
-                    let model = LlamaModel::load_from_file(&self.backend, model_meta.path.clone(), &model_params)?;
-                    let backend_ref = &self.backend;
-
-                    let session = LlamaSessionBuilder {
-                        model_name: model_name.clone(),
-                        active_model: model,
-                        active_config: model_meta,
-                        active_sampler: sampler,
-                        history: Vec::new(),
-                        n_past: 0,
-                        active_context_builder: move |model_ref| {
-                            let ctx = model_ref
-                                .new_context(backend_ref, ctx_params)
-                                .expect("unable to create the llama_context");
-                            LlamaContextSend(ctx)
                         },
-                    }.build();
-                    let mut i = 1;
+                        _ => Ok(Types::ErrorMessage("Wrong event name".to_string())),
+                    },
+                    Types::Message(message) => match ai_event.event_name.as_str() {
+                        "load" => {
+                            if self.default_model_key.is_none() {
+                                self.default_model_key = Some(ai_event.model_name.clone());
+                            }
+                            let mut in_session_name = ai_event.model_name.clone();
+                            let model_meta = ModelMeta::get_model_meta_from_config(&ai_event.model_name)?;
 
-                    while self.active_sessions.contains_key(&in_session_name) {
-                        in_session_name = format!("{}--{}", &model_name, i);
-                        i += 1;
-                    }
+                            let model_params = model_meta.get_model_params();
+                            let ctx_params = model_meta.get_ctx_params();
+                            let sampler = LlamaSamplerSend(model_meta.get_sampler());
 
-                    self.active_sessions.insert(in_session_name, session);
-                    Ok(Types::Message(message))
-                },
-                "unload" => {
-                    let model_name = event.model_name.ok_or_else(|| anyhow::anyhow!("Model name isn't provided"))?;
-                    if let Some(_) = self.active_sessions.remove(&model_name) {
-                        Ok(Types::Message(message))
-                    } else {
-                        Ok(Types::ErrorMessage(format!("No model with name '{}' within session", model_name)))
-                    }
-                },
-                "create" => {
-                    Ok(Types::Message(message))
-                },
-                "create_failed" => {
-                    Ok(Types::ErrorMessage(message))
-                },
-                "get_models" => {
-                    if self.active_sessions.is_empty() {
-                        return Ok(Types::ErrorMessage("No active model in this session".to_string()));
-                    }
+                            let model = LlamaModel::load_from_file(&self.backend, model_meta.path.clone(), &model_params)?;
+                            let backend_ref = &self.backend;
 
-                    let formatted_entries: Vec<(String, String)> = self.active_sessions
-                        .iter()
-                        .map(|(k, v)| {
-                            let mut display_key = k.to_string();
+                            let session = LlamaSessionBuilder {
+                                model_name: ai_event.model_name.clone(),
+                                active_model: model,
+                                active_config: model_meta,
+                                active_sampler: sampler,
+                                history: Vec::new(),
+                                n_past: 0,
+                                active_context_builder: move |model_ref| {
+                                    let ctx = model_ref
+                                        .new_context(backend_ref, ctx_params)
+                                        .expect("unable to create the llama_context");
+                                    LlamaContextSend(ctx)
+                                },
+                            }.build();
+                            let mut i = 1;
 
-                            // Check if this is the default model
-                            if Some(k) == self.default_model_key.as_ref() {
-                                display_key.push_str(" (default)");
+                            while self.active_sessions.contains_key(&in_session_name) {
+                                in_session_name = format!("{}--{}", &ai_event.model_name, i);
+                                i += 1;
                             }
 
-                            (display_key, v.borrow_model_name().clone())
-                        })
-                    .collect();
+                            self.active_sessions.insert(in_session_name, session);
+                            Ok(Types::Message(message))
+                        },
+                        "unload" => {
+                            if let Some(_) = self.active_sessions.remove(&ai_event.model_name) {
+                                Ok(Types::Message(message))
+                            } else {
+                                Ok(Types::ErrorMessage(format!("No model with name '{}' within session", ai_event.model_name)))
+                            }
+                        },
+                        "create" => {
+                            Ok(Types::Message(message))
+                        },
+                        "create_failed" => {
+                            Ok(Types::ErrorMessage(message))
+                        },
+                        "get_models" => {
+                            if self.active_sessions.is_empty() {
+                                return Ok(Types::ErrorMessage("No active model in this session".to_string()));
+                            }
 
-                    let max_key_len = formatted_entries
-                        .iter()
-                        .map(|(k, _)| k.len())
-                        .max()
-                        .unwrap_or(0)
-                        .max("Model in-session name".len()); 
-                    // Build the String buffer
-                    let mut output = String::new();
+                            let formatted_entries: Vec<(String, String)> = self.active_sessions
+                                .iter()
+                                .map(|(k, v)| {
+                                    let mut display_key = k.to_string();
 
-                    // Header
-                    output.push_str(&format!("{:width$} | {}\n", "Model in-session name", "Model config name", width = max_key_len));
+                                    // Check if this is the default model
+                                    if Some(k) == self.default_model_key.as_ref() {
+                                        display_key.push_str(" (default)");
+                                    }
 
-                    // Separator line (e.g., "----------+-------")
-                    output.push_str(&"-".repeat(max_key_len));
-                    output.push_str("-+-");
-                    output.push_str(&"-".repeat("Model config name".len()));
-                    output.push_str("\n");
+                                    (display_key, v.borrow_model_name().clone())
+                                })
+                            .collect();
 
-                    // Rows
-                    for (k, v) in formatted_entries {
-                        output.push_str(&format!("{:width$} | {}\n", k, v, width = max_key_len));
-                    }
+                            let max_key_len = formatted_entries
+                                .iter()
+                                .map(|(k, _)| k.len())
+                                .max()
+                                .unwrap_or(0)
+                                .max("Model in-session name".len()); 
+                            // Build the String buffer
+                            let mut output = String::new();
 
-                    Ok(Types::Message(output))
+                            // Header
+                            output.push_str(&format!("{:width$} | {}\n", "Model in-session name", "Model config name", width = max_key_len));
+
+                            // Separator line (e.g., "----------+-------")
+                            output.push_str(&"-".repeat(max_key_len));
+                            output.push_str("-+-");
+                            output.push_str(&"-".repeat("Model config name".len()));
+                            output.push_str("\n");
+
+                            // Rows
+                            for (k, v) in formatted_entries {
+                                output.push_str(&format!("{:width$} | {}\n", k, v, width = max_key_len));
+                            }
+
+                            Ok(Types::Message(output))
+                        }
+
+                        _ => Ok(Types::ErrorMessage("Wrong event name".to_string())),
+                    },
+                    Types::ErrorMessage(error_message) => Ok(Types::ErrorMessage(error_message)),
+                    //_ => Ok(Types::ErrorMessage("Wrong data type".to_string())),
                 }
-
-                _ => Ok(Types::ErrorMessage("Wrong event name".to_string())),
-            },
-            Types::ErrorMessage(error_message) => Ok(Types::ErrorMessage(error_message)),
-            //_ => Ok(Types::ErrorMessage("Wrong data type".to_string())),
+            }
+            _ => Ok(Types::ErrorMessage("Wrong event type".to_string())),
         }
     }
 
     fn supported_events(&self) -> Vec<String> {
-        vec!["get_response".to_string(), "load".to_string(), "unload".to_string()]
+        vec!["ask".to_string(), "load".to_string(), "unload".to_string()]
+    }
+    fn kind(&self) -> PetalKind {
+        PetalKind::Ai
     }
 }
 
@@ -441,7 +454,7 @@ impl PetalCli for LlamaCppCli {
     }
 
     /// Converts the user's CLI input into a system-wide Event
-    fn handle_matches(&self, matches: &clap::ArgMatches) -> Option<Event> {
+    fn handle_matches(&self, matches: &clap::ArgMatches) -> Option<EventKind> {
         let handle = Handle::current();
         if let Some(create_matches) = matches.subcommand_matches("create") {
             let model_name = create_matches.get_one::<String>("model_name")?;
@@ -451,12 +464,12 @@ impl PetalCli for LlamaCppCli {
             let final_path = if let Some(local_path_str) = create_matches.get_one::<String>("path") {
                 let path = PathBuf::from(local_path_str);
                 if !path.exists() {
-                    return Some(Event {
+                    return Some(LlmEvent {
                         petal_name: "llama-cpp".to_string(),
                         event_name: "create_failed".to_string(),
-                        model_name: Some(model_name.clone()),
+                        model_name: model_name.clone(),
                         payload: Types::Message(format!("Local path does not exist: {}", local_path_str)),
-                    });
+                    }.into());
                 }
                 path
             } else {
@@ -474,12 +487,12 @@ impl PetalCli for LlamaCppCli {
                 match download_result {
                     Ok(path) => path,
                     Err(err) => {
-                        return Some(Event {
+                        return Some(LlmEvent {
                             petal_name: "llama-cpp".to_string(),
                             event_name: "create_failed".to_string(),
-                            model_name: Some(model_name.clone()),
+                            model_name: model_name.clone(),
                             payload: Types::Message(format!("HF Download failed: {err}")),
-                        });
+                        }.into());
                     }
                 }
             };
@@ -504,53 +517,56 @@ impl PetalCli for LlamaCppCli {
             let serialized = serde_json::to_string_pretty(&models).ok()?;
             fs::write(file_path, serialized).ok()?;
 
-            return Some(Event {
+            return Some(LlmEvent {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "create".to_string(),
-                model_name: Some(model_name.clone()),
+                model_name: model_name.clone(),
                 payload: Types::Message("Model successfully registered".to_string()),
-            });
+            }.into());
         }
         if let Some(load_matches) = matches.subcommand_matches("load") {
             let model_name = load_matches.get_one::<String>("model_name")?;
 
-            return Some(Event {
+            return Some(LlmEvent {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "load".to_string(),
-                model_name: Some(model_name.clone()),
+                model_name: model_name.clone(),
                 payload: Types::Message(format!("Model {} is loaded", model_name)),
-            });
+            }.into());
         }
 
         if let Some(unload_matches) = matches.subcommand_matches("unload") {
             let model_name = unload_matches.get_one::<String>("model_name")?;
 
-            return Some(Event {
+            return Some(LlmEvent {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "unload".to_string(),
-                model_name: Some(model_name.clone()),
+                model_name: model_name.clone(),
                 payload: Types::Message(format!("Model {} has been unloaded", model_name)),
-            });
+            }.into());
         }
         if let Some(ask_matches) = matches.subcommand_matches("ask") {
             let prompt = ask_matches.get_one::<String>("prompt")?;
 
-            let model_name = ask_matches.get_one::<String>("model").cloned();
+            let model_name = match ask_matches.get_one::<String>("model") {
+                Some(name) => name.to_string(),
+                None => String::from("default"),
+            };
 
-            return Some(Event {
+            return Some(LlmEvent {
                 petal_name: "llama-cpp".to_string(),
-                event_name: "get_response".to_string(),
+                event_name: "ask".to_string(),
                 model_name,
-                payload: Types::Message(prompt.to_string()),
-            });
+                payload: Types::ChatMessage {role: "user".to_string(), message: prompt.to_string()},
+            }.into());
         }
         if let Some(_) = matches.subcommand_matches("list") {
-            return Some(Event {
+            return Some(LlmEvent {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "get_models".to_string(),
-                model_name: None,
+                model_name: "none".to_string(),
                 payload: Types::Message(String::new()),
-            });
+            }.into());
         }
         None
     } 

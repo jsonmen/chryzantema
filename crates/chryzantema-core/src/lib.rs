@@ -1,16 +1,16 @@
 use chryzantema_pm::PetalManager;
-use chryzantema_sdk::{Event, receive_event, send_event};
+use chryzantema_sdk::{receive_event, send_event};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::oneshot;
 
 /// Starts the Unix Domain Socket server.
 /// Handles socket cleanup and listens for incoming CLI connections.
 pub async fn run_server<P: AsRef<Path>>(
     path: P,
-    pm: Arc<Mutex<PetalManager>>,
+    pm: Arc<PetalManager>,
 ) -> anyhow::Result<()> {
     // Remove existing socket file to prevent "Address already in use" errors
     if path.as_ref().exists() {
@@ -37,7 +37,7 @@ pub async fn run_server<P: AsRef<Path>>(
 /// Routes events to petals and returns their responses back to the socket.
 pub async fn handle_connection(
     mut stream: UnixStream,
-    pm: Arc<Mutex<PetalManager>>,
+    pm: Arc<PetalManager>,
 ) -> anyhow::Result<()> {
     let (mut reader, mut writer) = stream.split();
 
@@ -57,11 +57,7 @@ pub async fn handle_connection(
         // Create a oneshot channel to receive the response from the petal worker
         let (res_tx, res_rx) = oneshot::channel();
 
-        // Scope the lock to release it as soon as we have the sender
-        let petal_sender = {
-            let pm_lock = pm.lock().await;
-            pm_lock.petal_senders.get(&event.petal_name).cloned()
-        };
+        let petal_sender = pm.petal_senders.get(&event.get_petal_name());
 
         if let Some(tx) = petal_sender {
             // Forward the event and the response producer to the petal's dedicated task
@@ -70,18 +66,12 @@ pub async fn handle_connection(
             // Wait for the petal to process the event and provide a result
             let response_payload = res_rx.await?;
 
-            let response_event = Event {
-                petal_name: event.petal_name,
-                event_name: event.event_name,
-                model_name: event.model_name,
-                payload: response_payload,
-            };
-
+            let response_event = event.change_payload(response_payload);
             // Send the final result back to the CLI
             send_event(&mut writer, &response_event).await?;
         } else {
             // Log if a requested petal is not registered in the system
-            eprintln!("Warning: Requested petal '{}' not found", event.petal_name);
+            eprintln!("Warning: Requested petal '{}' not found", event.get_petal_name());
         }
     }
 }

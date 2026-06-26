@@ -1,17 +1,17 @@
 mod bootstrap;
 
 pub use bootstrap::{initialize_cli, initialize_system};
-use chryzantema_sdk::{EventKind, Petal, PetalCli, Types, PetalKind};
+use chryzantema_sdk::{Event, Petal, PetalCli, PetalKind, Types};
+use clap::Command;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc, oneshot};
-use clap::Command;
 
 /// Manages active petals and their background worker tasks.
 #[derive(Default)]
 pub struct PetalManager {
     // Channels used to send events to each petal's background worker
-    pub petal_senders: HashMap<String, mpsc::Sender<(EventKind, oneshot::Sender<Types>)>>,
+    pub petal_senders: HashMap<String, mpsc::Sender<(Event, oneshot::Sender<Types>)>>,
     pub petal_kind: HashMap<String, PetalKind>,
 }
 impl PetalManager {
@@ -23,7 +23,7 @@ impl PetalManager {
 
         let petal_for_worker = Arc::clone(&petal_arc);
         // Create a buffer of 32 messages to handle spikes in demand
-        let (tx, mut rx) = mpsc::channel::<(EventKind, oneshot::Sender<Types>)>(32);
+        let (tx, mut rx) = mpsc::channel::<(Event, oneshot::Sender<Types>)>(32);
 
         // Spawn a background worker loop for this specific petal
         tokio::spawn(async move {
@@ -59,23 +59,24 @@ impl PetalCliManager {
             .insert(petal_name.to_string(), Box::new(handler));
     }
     pub fn add_subcommands(&self, main_command: Command) -> Command {
-        let mut cmd = main_command.subcommand(clap::Command::new("serve").about("Start the chryzantema core"));
+        let mut cmd = main_command
+            .subcommand(clap::Command::new("serve").about("Start the chryzantema core"));
 
         for handler in self.handlers.values() {
             cmd = cmd.subcommand(handler.build_command());
         }
         cmd
     }
-    pub fn get_petal_event(&self, name: &str, matches: &clap::ArgMatches) -> anyhow::Result<EventKind> {
+    pub fn get_petal_event(&self, name: &str, matches: &clap::ArgMatches) -> anyhow::Result<Event> {
         // Find petal CLI handler by petal name
         let petal = self
-                .handlers
-                .get(name)
-                .ok_or_else(|| anyhow::anyhow!("Petal '{}' not found", name))?;
+            .handlers
+            .get(name)
+            .ok_or_else(|| anyhow::anyhow!("Petal '{}' not found", name))?;
 
         // Convert CLI arguments into a system Event
         petal
             .handle_matches(matches)
             .ok_or_else(|| anyhow::anyhow!("Invalid arguments for petal '{}'", name))
-    }  
+    }
 }

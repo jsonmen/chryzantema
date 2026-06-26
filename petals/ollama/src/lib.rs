@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chryzantema_sdk::{LlmEvent, EventKind, Petal, PetalCli, Types, PetalKind};
+use chryzantema_sdk::{Event, Petal, PetalCli, PetalKind, Types};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
@@ -49,24 +49,18 @@ impl Ollama {
 #[async_trait]
 impl Petal for Ollama {
     /// Routes incoming system events to specific Ollama logic
-    async fn handle_event(&mut self, event: EventKind) -> anyhow::Result<Types> {
-        match event {
-            EventKind::AiEvent(ai_event) => {
-                match ai_event.payload {
-                    Types::ChatMessage {role: _, message} => match ai_event.event_name.as_str() {
-                        // Here is your multi-event routing logic
-                        "get_response" => {
-                            // Currently hardcoded to gemma3 - good for testing
-                            let response = self.get_response(String::from("gemma3"), message);
-                            Ok(Types::Message(response.await?))
-                        }
-                        _ => Ok(Types::ErrorMessage("Wrong event name".to_string())),
-                    },
-                    _ => Ok(Types::ErrorMessage("Wrong data type".to_string())),
+    async fn handle_event(&mut self, event: Event) -> anyhow::Result<Types> {
+        match event.payload {
+            Types::ChatMessage { role: _, message } => match event.event_name.as_str() {
+                // Here is your multi-event routing logic
+                "get_response" => {
+                    // Currently hardcoded to gemma3 - good for testing
+                    let response = self.get_response(String::from("gemma3"), message);
+                    Ok(Types::Message(response.await?))
                 }
-            }
-            _ => Ok(Types::ErrorMessage("Wrong event type".to_string())),
-
+                _ => Ok(Types::ErrorMessage("Wrong event name".to_string())),
+            },
+            _ => Ok(Types::ErrorMessage("Wrong data type".to_string())),
         }
     }
 
@@ -95,13 +89,16 @@ impl PetalCli for OllamaCli {
     }
 
     /// Converts the user's CLI input into a system-wide Event
-    fn handle_matches(&self, matches: &clap::ArgMatches) -> Option<EventKind> {
+    fn handle_matches(&self, matches: &clap::ArgMatches) -> Option<Event> {
         let prompt = matches.get_one::<String>("prompt")?;
-        Some(LlmEvent {
+        Some(Event {
             petal_name: "ollama".to_string(),
             event_name: "get_response".to_string(),
             model_name: "gemma3".to_string(),
-            payload: Types::ChatMessage { role: "user".to_string(), message: prompt.clone()},
-        }.into())
+            payload: Types::ChatMessage {
+                role: "user".to_string(),
+                message: prompt.clone(),
+            },
+        })
     }
 }

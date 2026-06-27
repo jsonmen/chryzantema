@@ -1,7 +1,7 @@
 mod bootstrap;
 
 pub use bootstrap::{initialize_cli, initialize_system};
-use chryzantema_sdk::{Event, Petal, PetalCli, PetalKind, Types};
+use chryzantema_sdk::{Event, PetalCli, PetalStruct, Types};
 use clap::Command;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,36 +12,47 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 pub struct PetalManager {
     // Channels used to send events to each petal's background worker
     pub petal_senders: HashMap<String, mpsc::Sender<(Event, oneshot::Sender<Types>)>>,
-    pub petal_kind: HashMap<String, PetalKind>,
 }
 impl PetalManager {
-    /// Registers a petal and spawns a dedicated background task for it.
-    /// This keeps the server core responsive while petals perform heavy work.
-    pub fn register_petal<T: Petal + 'static>(&mut self, petal_name: &str, petal: T) {
-        self.petal_kind.insert(petal_name.to_string(), petal.kind());
-        let petal_arc: Arc<Mutex<dyn Petal>> = Arc::new(Mutex::new(petal));
+    /// Registers a PetalStruct and spawns its dedicated asynchronous background task.
+    pub fn register_petal<Ctx>(&mut self, petal: PetalStruct<Ctx>)
+    where
+        Ctx: Send + Sync + 'static, // Ensure context can safely traverse tokio threads
+    {
+        let petal_name = petal.petal_name.clone();
 
-        let petal_for_worker = Arc::clone(&petal_arc);
-        // Create a buffer of 32 messages to handle spikes in demand
+        // 2. Wrap the petal in an Arc so the background worker task owns a shared reference
+        let petal_arc = Arc::new(petal);
+        let worker_petal = Arc::clone(&petal_arc);
+
+        // 3. Create the multi-producer, single-consumer routing channel
         let (tx, mut rx) = mpsc::channel::<(Event, oneshot::Sender<Types>)>(32);
 
-        // Spawn a background worker loop for this specific petal
+        // 4. Spawn the background message parsing loop
         tokio::spawn(async move {
             while let Some((event, res_tx)) = rx.recv().await {
-                let mut petal_lock = petal_for_worker.lock().await;
-
-                // Execute the petal logic and catch any internal errors
-                let response = match petal_lock.handle_event(event).await {
-                    Ok(result) => result,
-                    Err(e) => Types::ErrorMessage(format!("Petal error: {}", e)),
+                // Fetch the registered closure using the incoming event_name string
+                let response = match worker_petal.events.get(&event.event_name) {
+                    Some(handler) => {
+                        // Invoke the standard library Box::pin closure, passing the context pointer
+                        match handler(event.payload, &worker_petal.context).await {
+                            Ok(result) => result,
+                            Err(e) => Types::ErrorMessage(format!("Execution failed: {}", e)),
+                        }
+                    }
+                    None => Types::ErrorMessage(format!(
+                        "Error: Event '{}' not found on petal '{}'",
+                        event.event_name, worker_petal.petal_name
+                    )),
                 };
 
-                // Return the response back to the socket handler via oneshot channel
+                // Push the response payload back to the open Unix Socket handler task
                 let _ = res_tx.send(response);
             }
         });
 
-        self.petal_senders.insert(petal_name.to_string(), tx);
+        // 5. Store the sender handle so core/lib.rs can dispatch incoming socket streams here
+        self.petal_senders.insert(petal_name, tx);
     }
 }
 

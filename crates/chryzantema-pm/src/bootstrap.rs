@@ -1,16 +1,14 @@
 use crate::{PetalCliManager, PetalManager};
-use ollama::{Ollama, OllamaCli};
-use llama_cpp::{LlamaCpp, LlamaCppCli};
-use chryzantema_orchestrator::{Orchestrator, OrchestratorCli};
+use llama_cpp::{LlamaCppCli, bootstrap_llama_cpp};
+use ollama::{OllamaCli, bootstrap_ollama};
 
 /// Initializes the backend system.
 /// Registers petals that run as background workers in the Core.
 pub fn initialize_system() -> PetalManager {
     let mut pm = PetalManager::default();
 
-    pm.register_petal("ollama", Ollama::default());
-    pm.register_petal("llama-cpp", LlamaCpp::default());
-    pm.register_petal("orchestrator", Orchestrator::default());
+    pm.register_petal(bootstrap_llama_cpp());
+    pm.register_petal(bootstrap_ollama());
 
     pm
 }
@@ -22,7 +20,6 @@ pub fn initialize_cli() -> PetalCliManager {
 
     cli.register_petal("ollama", OllamaCli);
     cli.register_petal("llama-cpp", LlamaCppCli);
-    cli.register_petal("orchestrator", OrchestratorCli);
 
     cli
 }

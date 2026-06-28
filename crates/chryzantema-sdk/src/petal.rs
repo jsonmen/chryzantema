@@ -1,4 +1,5 @@
-use crate::Types;
+use crate::{DynamicPetal, Types};
+use async_trait::async_trait;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -8,41 +9,51 @@ pub type AsyncEventCallback<Ctx> = Box<
         + Send
         + Sync,
 >;
+
 pub struct PetalStruct<Ctx> {
-    pub petal_name: String,
+    pub name: String,
     pub context: Ctx,
     pub events: HashMap<String, AsyncEventCallback<Ctx>>,
 }
+
 impl<Ctx> PetalStruct<Ctx> {
-    /// Constructor creating our base parent plugin wrapping a child's unique context
-    pub fn new(petal_name: &str, context: Ctx) -> Self {
+    pub fn new(name: &str, context: Ctx) -> Self {
         Self {
-            petal_name: petal_name.to_string(),
+            name: name.to_string(),
             context,
             events: HashMap::new(),
         }
     }
 
-    /// Reusable registration function that users can call over and over
     pub fn register_event<F>(&mut self, event_name: &str, handler: F)
     where
-        F: Fn(Types, &Ctx) -> Pin<Box<dyn Future<Output = anyhow::Result<Types>> + Send + 'static>>
-            + Send
+        F: Fn(
+                Types,
+                &Ctx,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = anyhow::Result<Types>> + Send + 'static>,
+            > + Send
             + Sync
             + 'static,
     {
         self.events
             .insert(event_name.to_string(), Box::new(handler));
     }
+}
 
-    /// Global trigger method to find and execute an event
-    pub async fn dispatch(&self, event_name: &str, payload: Types) -> anyhow::Result<Types> {
-        let handler = self
-            .events
-            .get(event_name)
-            .ok_or_else(|| anyhow::anyhow!("Event '{}' not registered", event_name))?;
+#[async_trait]
+impl<Ctx: Send + Sync + 'static> DynamicPetal for PetalStruct<Ctx> {
+    fn name(&self) -> &str {
+        &self.name
+    }
 
-        // Execute the boxed future, passing our specific context down into it!
-        handler(payload, &self.context).await
+    async fn dispatch_event(&self, event_name: &str, payload: Types) -> anyhow::Result<Types> {
+        match self.events.get(event_name) {
+            Some(handler) => {
+                // Execute the closure passing the strongly-typed context reference
+                handler(payload, &self.context).await
+            }
+            None => anyhow::bail!("Event '{}' not registered", event_name),
+        }
     }
 }

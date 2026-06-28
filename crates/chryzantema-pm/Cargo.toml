@@ -4,8 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-ollama = {path = "../../petals/ollama"}
-llama-cpp = {path = "../../petals/llama-cpp"}
 chryzantema-sdk = {path = "../chryzantema-sdk"}
 tokio = { version = "1.49.0", features = ["full"] }
 clap = "4.5.58"

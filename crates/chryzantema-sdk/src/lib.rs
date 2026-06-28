@@ -9,7 +9,7 @@ pub use communication::{Event, receive_event, send_event};
 pub use kind::PetalKind;
 pub use petal::PetalStruct;
 pub use petal_reg::{PluginEntry, REGISTERED_PLUGINS};
-pub use traits::PetalCli;
+pub use traits::{DynamicPetal, PetalCli};
 pub use types::Types;
 
 pub const SOCKET_PATH: &'static str = "/tmp/chryzantema.sock";

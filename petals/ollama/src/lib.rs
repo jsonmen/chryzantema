@@ -1,4 +1,5 @@
-use chryzantema_sdk::{Event, PetalCli, PetalStruct, Types};
+use chryzantema_sdk::{Event, PetalCli, PetalStruct, PluginEntry, REGISTERED_PLUGINS, Types};
+use linkme::distributed_slice;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +17,7 @@ struct OllamaResponse {
     response: String,
 }
 
-/// The developer's unique data state for Ollama
+#[derive(Clone)]
 pub struct OllamaContext {
     pub client: Client,
     pub default_model: String,
@@ -46,34 +47,24 @@ impl OllamaContext {
 
 /// Initializer configuring the PetalStruct with Ollama contextual states and routes
 pub fn bootstrap_ollama() -> PetalStruct<OllamaContext> {
-    // 1. Instantiate the explicit execution state
     let context = OllamaContext {
         client: Client::new(),
         default_model: "gemma3".to_string(),
     };
 
-    // 2. Build the structural parent wrapper
     let mut plugin = PetalStruct::new("ollama", context);
 
-    // 3. Register the event handler routes
+    // Register the event handler routes
     plugin.register_event("get_response", |payload, ctx| {
-        let model = ctx.default_model.clone();
-
-        // Capture context reference pointer explicitly for the async runtime block
-        // Since ctx cannot be moved directly into the static future, we pull out the logic or clone the context reference strategy
-        // To use methods on context, we can pass context components or wrap context in Arc if complex,
-        // but here we can just execute the method by cloning or executing within the pinned block safely if we clone values or reference them.
-        // Because get_response requires an active client reference, we extract what we need or clone the target client if cheap (Client uses Arc internally).
-        let client = ctx.client.clone();
+        // Clone the entire context cleanly before entering the async block.
+        // This satisfies the 'static lifetime enforcement of background thread loops.
+        let ctx_clone = ctx.clone();
 
         Box::pin(async move {
             if let Types::ChatMessage { message, .. } = payload {
-                // Reconstruct transient state inside the async move block
-                let temp_ctx = OllamaContext {
-                    client,
-                    default_model: model.clone(),
-                };
-                match temp_ctx.get_response(model, message).await {
+                let model = ctx_clone.default_model.clone();
+
+                match ctx_clone.get_response(model, message).await {
                     Ok(res) => Ok(Types::Message(res)),
                     Err(e) => Ok(Types::ErrorMessage(format!("Ollama API Error: {}", e))),
                 }
@@ -87,15 +78,13 @@ pub fn bootstrap_ollama() -> PetalStruct<OllamaContext> {
 
     plugin
 }
+
 /// The CLI definition for the Ollama petal
-
 #[derive(Default)]
-
 pub struct OllamaCli;
 
 impl PetalCli for OllamaCli {
     /// Defines the 'ollama' subcommand for the main CLI
-
     fn build_command(&self) -> clap::Command {
         clap::Command::new("ollama")
             .about("Interaction with Ollama")
@@ -107,22 +96,24 @@ impl PetalCli for OllamaCli {
     }
 
     /// Converts the user's CLI input into a system-wide Event
-
     fn handle_matches(&self, matches: &clap::ArgMatches) -> Option<Event> {
         let prompt = matches.get_one::<String>("prompt")?;
 
         Some(Event {
             petal_name: "ollama".to_string(),
-
             event_name: "get_response".to_string(),
-
             model_name: "gemma3".to_string(),
-
             payload: Types::ChatMessage {
                 role: "user".to_string(),
-
                 message: prompt.clone(),
             },
         })
     }
 }
+
+#[distributed_slice(REGISTERED_PLUGINS)]
+static OLLAMA_ENTRY: PluginEntry = PluginEntry {
+    name: "ollama",
+    create_petal: || Box::new(bootstrap_ollama()),
+    create_cli: || Box::new(OllamaCli),
+};

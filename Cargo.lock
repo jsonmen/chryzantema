@@ -319,8 +319,6 @@ dependencies = [
  "anyhow",
  "chryzantema-sdk",
  "clap",
- "llama-cpp",
- "ollama",
  "tokio",
 ]
 
@@ -347,6 +345,8 @@ dependencies = [
  "chryzantema-pm",
  "chryzantema-sdk",
  "clap",
+ "llama-cpp",
+ "ollama",
  "ratatui",
  "textwrap",
  "tokio",
@@ -1646,6 +1646,7 @@ dependencies = [
  "directories",
  "encoding_rs",
  "hf-hub",
+ "linkme",
  "llama-cpp-2",
  "ouroboros",
  "serde",
@@ -1878,6 +1879,7 @@ dependencies = [
  "async-trait",
  "chryzantema-sdk",
  "clap",
+ "linkme",
  "reqwest 0.13.2",
  "serde",
  "tokio",

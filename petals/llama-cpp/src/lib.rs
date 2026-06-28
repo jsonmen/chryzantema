@@ -1,9 +1,10 @@
 use anyhow::{Context, bail};
-use chryzantema_sdk::{Event, PetalCli, PetalStruct, Types};
+use chryzantema_sdk::{Event, PetalCli, PetalStruct, PluginEntry, REGISTERED_PLUGINS, Types};
 use clap::{Args, Command, FromArgMatches};
 use core::num::NonZeroU32;
 use directories::ProjectDirs;
 use hf_hub::api::tokio::Api;
+use linkme::distributed_slice;
 use llama_cpp_2::context::{LlamaContext, params::LlamaContextParams};
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
@@ -628,3 +629,10 @@ impl PetalCli for LlamaCppCli {
         None
     }
 }
+
+#[distributed_slice(REGISTERED_PLUGINS)]
+static LLAMA_CPP_ENTRY: PluginEntry = PluginEntry {
+    name: "llama-cpp",
+    create_petal: || Box::new(bootstrap_llama_cpp()),
+    create_cli: || Box::new(LlamaCppCli),
+};

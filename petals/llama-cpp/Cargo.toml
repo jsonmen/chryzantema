@@ -11,6 +11,7 @@ clap = "4.5.58"
 directories = "6.0.0"
 encoding_rs = "0.8.35"
 hf-hub = { version = "0.5.0", features = ["tokio"] }
+linkme = "0.3.36"
 llama-cpp-2 = { version = "0.1.140", features = ["cuda"] }
 ouroboros = "0.18.5"
 serde = { version = "1.0.228", features = ["derive"] }

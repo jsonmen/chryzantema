@@ -1,0 +1,14 @@
+[package]
+name = "chryzantema"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+clap = "4.6.1"
+chryzantema-core = {path = "../chryzantema-core"}
+chryzantema-pm = {path = "../chryzantema-pm"}
+chryzantema-sdk = {path = "../chryzantema-sdk"}
+tokio = { version = "1.52.3", features = ["full"] }
+anyhow = "1.0.103"
+rustyline = "18.0.1"
+shell-words = "1.1.1"

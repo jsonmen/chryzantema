@@ -1,0 +1,176 @@
+use chryzantema_core::run_server;
+use chryzantema_pm::initialize_system;
+use chryzantema_sdk::{Event, Types, receive_event, send_event};
+use clap::{Arg, ArgMatches, Command};
+use rustyline::DefaultEditor;
+use rustyline::error::ReadlineError;
+use std::sync::Arc;
+use tokio::io::{ReadHalf, WriteHalf, split};
+use tokio::net::UnixStream;
+
+// Separate the command definition so we can reuse it inside the REPL
+fn build_cli() -> Command {
+    Command::new("chryzantema")
+        .version("1.0")
+        .author("jsonmen")
+        .about("todo: add proper description")
+        .subcommand(
+            Command::new("repl").about("Enter interactive REPL mode to send multiple events"),
+        )
+        .subcommand(
+            Command::new("send")
+                .about("Send an event to the socket")
+                .arg(
+                    Arg::new("petal_name")
+                        .required(true)
+                        .help("Name of the petal"),
+                )
+                .arg(
+                    Arg::new("event_name")
+                        .required(true)
+                        .help("Name of the event"),
+                )
+                .arg(
+                    Arg::new("model_name")
+                        .required(true)
+                        .help("Name of the model"),
+                )
+                .arg(
+                    Arg::new("payload")
+                        .required(true)
+                        .help("The payload string"),
+                ),
+        )
+}
+
+async fn handle_send(
+    sub_m: &ArgMatches,
+    writer: &mut WriteHalf<UnixStream>,
+    reader: &mut ReadHalf<UnixStream>,
+) -> anyhow::Result<()> {
+    let petal_name = sub_m.get_one::<String>("petal_name").cloned().unwrap();
+    let event_name = sub_m.get_one::<String>("event_name").cloned().unwrap();
+    let model_name = sub_m.get_one::<String>("model_name").cloned().unwrap();
+    let payload = sub_m.get_one::<String>("payload").cloned().unwrap();
+
+    let event = Event {
+        petal_name,
+        event_name,
+        model_name,
+        payload: Types::Message(payload),
+    };
+
+    send_event(writer, &event).await?;
+    let response_event = receive_event(reader).await?;
+
+    match response_event.payload {
+        Types::Message(response) => println!("{}", response),
+        Types::ChatMessage { role: _, message } => println!("{}", message),
+        Types::ErrorMessage(e) => eprintln!("Error from petal: {}", e),
+    }
+    Ok(())
+}
+
+async fn run_repl() -> anyhow::Result<()> {
+    // 1. Establish the persistent socket connection
+    let stream = UnixStream::connect("/tmp/chryzantema.sock").await?;
+    let (mut reader, mut writer) = split(stream);
+
+    // 2. Initialize rustyline editor for history and line editing
+    let mut rl = DefaultEditor::new()?;
+    println!("Welcome to Chryzantema REPL. Type 'exit' or 'help' to manage.");
+
+    loop {
+        // Read input with a prompt
+        let readline = rl.readline("chryzantema > ");
+        match readline {
+            Ok(line) => {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if trimmed == "exit" || trimmed == "quit" {
+                    break;
+                }
+
+                // Save line to command history
+                let _ = rl.add_history_entry(trimmed);
+
+                // Use shell_words to parse arguments properly (handles quotes/escapes)
+                let mut args = match shell_words::split(trimmed) {
+                    Ok(args) => args,
+                    Err(_) => {
+                        eprintln!("Error: Mismatched quotes in input.");
+                        continue;
+                    }
+                };
+
+                // Prepend an arbitrary binary name because clap expects arguments
+                // to start with the executable path/name
+                args.insert(0, "chryzantema".to_string());
+
+                // Parse the input via our existing clap layout
+                match build_cli().try_get_matches_from(args) {
+                    Ok(matches) => match matches.subcommand() {
+                        Some(("send", sub_m)) => {
+                            if let Err(e) = handle_send(sub_m, &mut writer, &mut reader).await {
+                                eprintln!("Network Error: {}", e);
+                            }
+                        }
+                        Some(("repl", _)) => {
+                            println!("Already in REPL mode.");
+                        }
+                        Some((_, _)) => unreachable!(),
+                        None => {
+                            println!(
+                                "Please provide a subcommand (e.g., 'send [petal] [event] [model] [payload]')"
+                            );
+                        }
+                    },
+                    Err(e) => {
+                        // This prints help messages/validation errors without crashing the process
+                        eprintln!("{}", e);
+                    }
+                }
+            }
+            Err(ReadlineError::Interrupted) => {
+                println!("Ctrl-C caught. Exiting.");
+                break;
+            }
+            Err(ReadlineError::Eof) => {
+                println!("Ctrl-D caught. Exiting.");
+                break;
+            }
+            Err(err) => {
+                eprintln!("REPL Error: {:?}", err);
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let matches = build_cli().get_matches();
+
+    match matches.subcommand() {
+        Some(("send", sub_m)) => {
+            // One-off connection variant
+            let stream = UnixStream::connect("/tmp/chryzantema.sock").await?;
+            let (mut reader, mut writer) = split(stream);
+            handle_send(sub_m, &mut writer, &mut reader).await?;
+        }
+        Some(("repl", _)) => {
+            // Persistent connection variant
+            run_repl().await?;
+        }
+        Some((_, _)) => unreachable!(),
+        None => {
+            let pm = initialize_system();
+            run_server("/tmp/chryzantema.sock", Arc::new(pm)).await?;
+        }
+    }
+
+    Ok(())
+}

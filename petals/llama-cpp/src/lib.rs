@@ -122,10 +122,10 @@ impl ModelMeta {
 
     fn get_ctx_params(&self) -> LlamaContextParams {
         let mut params = LlamaContextParams::default();
-        if let Some(ctx) = self.context_size {
-            if let Some(nz_ctx) = NonZeroU32::new(ctx) {
-                params = params.with_n_ctx(Some(nz_ctx));
-            }
+        if let Some(ctx) = self.context_size
+            && let Some(nz_ctx) = NonZeroU32::new(ctx)
+        {
+            params = params.with_n_ctx(Some(nz_ctx));
         }
         params = params.with_n_batch(self.batch_size);
         params = params.with_n_ubatch(self.physical_batch_size);
@@ -137,11 +137,7 @@ impl ModelMeta {
         }
 
         if let Some(flash) = self.flash_attn {
-            params = params.with_flash_attention_policy(
-                flash
-                    .try_into()
-                    .expect("Value out of range for a C integer!"),
-            );
+            params = params.with_flash_attention_policy(flash);
         }
         params
     }
@@ -437,7 +433,7 @@ pub fn bootstrap_llama_cpp() -> PetalStruct<LlamaCppContext> {
             output.push_str(&"-".repeat(max_key_len));
             output.push_str("-+-");
             output.push_str(&"-".repeat("Model config name".len()));
-            output.push_str("\n");
+            output.push('\n');
 
             for (k, v) in formatted_entries {
                 output.push_str(&format!("{:width$} | {}\n", k, v, width = max_key_len));

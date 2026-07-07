@@ -1,6 +1,6 @@
 use chryzantema_types::Types;
 use extism_pdk::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 // ZenQuotes schema structure
 #[derive(Deserialize)]
 struct ZenQuote {

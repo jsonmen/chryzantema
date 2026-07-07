@@ -14,8 +14,8 @@ pub fn initialize_system() -> PetalManager {
         pm.register_petal(petal);
     }
 
-    let wasm_petals =
-        fetch_wasm_petals("/home/jsonmen/Documents/chryzantema/wasm_petals/").unwrap();
+    let dir_path = std::fs::canonicalize("./wasm_petals/").unwrap();
+    let wasm_petals = fetch_wasm_petals(dir_path).unwrap();
     for (name, path) in wasm_petals {
         let petal = WasmPetal::new(&name, path).unwrap();
         let trait_object: Box<dyn DynamicPetal> = Box::new(petal);

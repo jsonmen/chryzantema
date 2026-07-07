@@ -5,7 +5,7 @@ codegen-units = 1
 panic = 'unwind'
 
 [workspace]
-members = ["blossoms/chz",
+members = ["blossoms/chz", "crates/chryzantema",
     "crates/chryzantema-core", 
     "crates/chryzantema-pm",
     "crates/chryzantema-sdk",

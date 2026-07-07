@@ -1,7 +1,6 @@
 use crate::{DynamicPetal, Types};
 use async_trait::async_trait;
 use extism::{Function, Manifest, Plugin, UserData, Val, ValType, Wasm};
-use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 

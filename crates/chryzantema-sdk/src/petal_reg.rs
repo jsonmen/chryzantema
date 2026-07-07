@@ -1,4 +1,3 @@
-// chryzantema_sdk/src/plugin_reg.rs
 use crate::{DynamicPetal, PetalCli};
 use linkme::distributed_slice;
 

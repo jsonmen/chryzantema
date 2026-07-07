@@ -1,11 +1,12 @@
 mod bootstrap;
-
+mod utils;
 pub use bootstrap::{initialize_cli, initialize_system};
 use chryzantema_sdk::{DynamicPetal, Event, PetalCli, Types};
 use clap::Command;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
+pub(crate) use utils::fetch_wasm_petals;
 
 /// Manages active petals and their background worker tasks.
 #[derive(Default)]

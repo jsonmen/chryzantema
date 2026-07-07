@@ -1,12 +1,11 @@
 use crate::{Event, PetalKind, Types};
-use anyhow::Result;
 use async_trait::async_trait;
 
 #[async_trait]
 pub trait DynamicPetal: Send + Sync + 'static {
     fn name(&self) -> &str;
 
-    async fn dispatch_event(&self, event_name: &str, payload: Types) -> Result<Types>;
+    async fn dispatch_event(&self, event_name: &str, payload: Types) -> anyhow::Result<Types>;
 }
 /// The core logic trait for petals.
 /// Must be Send + Sync because it lives in an Arc<Mutex<T>> across threads.

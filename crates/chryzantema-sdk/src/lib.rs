@@ -3,14 +3,15 @@ pub mod kind;
 pub mod petal;
 pub mod petal_reg;
 pub mod traits;
-pub mod types;
+pub mod wasm_petal;
 
+pub use chryzantema_types::Types;
 pub use communication::{Event, receive_event, send_event};
 pub use kind::PetalKind;
 pub use petal::PetalStruct;
 pub use petal_reg::{PluginEntry, REGISTERED_PLUGINS};
 pub use traits::{DynamicPetal, PetalCli};
-pub use types::Types;
+pub use wasm_petal::WasmPetal;
 
 pub const SOCKET_PATH: &'static str = "/tmp/chryzantema.sock";
 

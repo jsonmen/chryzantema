@@ -9,6 +9,7 @@ members = ["blossoms/chz",
     "crates/chryzantema-core", 
     "crates/chryzantema-pm",
     "crates/chryzantema-sdk",
+    "crates/chryzantema-types", 
     "petals/*",
 ]
 

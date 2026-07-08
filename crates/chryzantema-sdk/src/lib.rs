@@ -13,8 +13,6 @@ pub use petal_reg::{PluginEntry, REGISTERED_PLUGINS};
 pub use traits::{DynamicPetal, PetalCli};
 pub use wasm_petal::WasmPetal;
 
-pub const SOCKET_PATH: &str = "/tmp/chryzantema.sock";
-
 pub static CONFIG_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
 pub fn get_config_dir() -> std::path::PathBuf {

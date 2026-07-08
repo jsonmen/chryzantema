@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 clap = "4.6.1"
 chryzantema-core = {path = "../chryzantema-core"}
+chryzantema-config = {path = "../chryzantema-config"}
 chryzantema-pm = {path = "../chryzantema-pm"}
 chryzantema-sdk = {path = "../chryzantema-sdk"}
 tokio = { version = "1.52.3", features = ["full"] }

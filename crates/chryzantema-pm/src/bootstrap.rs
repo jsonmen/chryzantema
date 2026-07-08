@@ -1,9 +1,11 @@
 use crate::{PetalCliManager, PetalManager, fetch_wasm_petals};
+use chryzantema_config::initialize_environment;
 use chryzantema_sdk::{DynamicPetal, REGISTERED_PLUGINS, WasmPetal};
 
 /// Initializes the backend system.
 /// Automatically discovers and registers all petals using the compile-time linker slice.
 pub fn initialize_system() -> PetalManager {
+    initialize_environment().unwrap();
     let mut pm = PetalManager::default();
 
     for entry in REGISTERED_PLUGINS {
@@ -14,8 +16,7 @@ pub fn initialize_system() -> PetalManager {
         pm.register_petal(petal);
     }
 
-    let dir_path = std::fs::canonicalize("./wasm_petals/").unwrap();
-    let wasm_petals = fetch_wasm_petals(dir_path).unwrap();
+    let wasm_petals = fetch_wasm_petals(&pm.config.wasm_plugins_path).unwrap();
     for (name, path) in wasm_petals {
         let petal = WasmPetal::new(&name, path).unwrap();
         let trait_object: Box<dyn DynamicPetal> = Box::new(petal);

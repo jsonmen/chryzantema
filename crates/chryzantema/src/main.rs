@@ -1,9 +1,11 @@
+use chryzantema_config::Settings;
 use chryzantema_core::run_server;
 use chryzantema_pm::initialize_system;
 use chryzantema_sdk::{Event, Types, receive_event, send_event};
 use clap::{Arg, ArgMatches, Command};
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
+use std::path::Path;
 use std::sync::Arc;
 use tokio::io::{ReadHalf, WriteHalf, split};
 use tokio::net::UnixStream;
@@ -71,9 +73,9 @@ async fn handle_send(
     Ok(())
 }
 
-async fn run_repl() -> anyhow::Result<()> {
+async fn run_repl<P: AsRef<Path>>(socket_path: P) -> anyhow::Result<()> {
     // 1. Establish the persistent socket connection
-    let stream = UnixStream::connect("/tmp/chryzantema.sock").await?;
+    let stream = UnixStream::connect(socket_path).await?;
     let (mut reader, mut writer) = split(stream);
 
     // 2. Initialize rustyline editor for history and line editing
@@ -153,22 +155,23 @@ async fn run_repl() -> anyhow::Result<()> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let matches = build_cli().get_matches();
+    let config = Settings::default();
 
     match matches.subcommand() {
         Some(("send", sub_m)) => {
             // One-off connection variant
-            let stream = UnixStream::connect("/tmp/chryzantema.sock").await?;
+            let stream = UnixStream::connect(config.socket_path).await?;
             let (mut reader, mut writer) = split(stream);
             handle_send(sub_m, &mut writer, &mut reader).await?;
         }
         Some(("repl", _)) => {
             // Persistent connection variant
-            run_repl().await?;
+            run_repl(config.socket_path).await?;
         }
         Some((_, _)) => unreachable!(),
         None => {
             let pm = initialize_system();
-            run_server("/tmp/chryzantema.sock", Arc::new(pm)).await?;
+            run_server(config.socket_path, Arc::new(pm)).await?;
         }
     }
 

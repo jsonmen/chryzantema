@@ -1,6 +1,7 @@
 mod bootstrap;
 mod utils;
 pub use bootstrap::{initialize_cli, initialize_system};
+use chryzantema_config::Settings;
 use chryzantema_sdk::{DynamicPetal, Event, PetalCli, Types};
 use clap::Command;
 use std::collections::HashMap;
@@ -11,6 +12,7 @@ pub(crate) use utils::fetch_wasm_petals;
 /// Manages active petals and their background worker tasks.
 #[derive(Default)]
 pub struct PetalManager {
+    pub config: Settings,
     // Channels used to send events to each petal's background worker
     pub petal_senders: HashMap<String, mpsc::Sender<(Event, oneshot::Sender<Types>)>>,
 }

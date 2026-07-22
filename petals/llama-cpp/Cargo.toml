@@ -7,6 +7,7 @@ edition = "2024"
 anyhow = "1.0.101"
 async-trait = "0.1.89"
 chryzantema-sdk = { path = "../../crates/chryzantema-sdk" }
+chryzantema-proto = { path = "../../crates/chryzantema-proto" }
 clap = "4.5.58"
 directories = "6.0.0"
 encoding_rs = "0.8.35"

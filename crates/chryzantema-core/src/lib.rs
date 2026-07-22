@@ -1,5 +1,5 @@
 use chryzantema_pm::PetalManager;
-use chryzantema_sdk::{Event, receive_event, send_event};
+use chryzantema_proto::{Event, receive_event, send_event};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -66,7 +66,6 @@ pub async fn handle_connection(
             let response_event = Event {
                 event_name: event.event_name,
                 petal_name: event.petal_name,
-                model_name: event.model_name,
                 payload: response_payload,
             };
             // Send the final result back to the CLI

@@ -1,5 +1,6 @@
 use anyhow::{Context, bail};
-use chryzantema_sdk::{Event, PetalCli, PetalStruct, PluginEntry, REGISTERED_PLUGINS, Types};
+use chryzantema_proto::Event;
+use chryzantema_sdk::{PetalCli, PetalStruct, PluginEntry, REGISTERED_PLUGINS, Types};
 use clap::{Args, Command, FromArgMatches};
 use core::num::NonZeroU32;
 use directories::ProjectDirs;
@@ -518,7 +519,6 @@ impl PetalCli for LlamaCppCli {
                     return Some(Event {
                         petal_name: "llama-cpp".to_string(),
                         event_name: "create_failed".to_string(),
-                        model_name: model_name.clone(),
                         payload: Types::Message(format!(
                             "Local path does not exist: {}",
                             local_path_str
@@ -543,7 +543,6 @@ impl PetalCli for LlamaCppCli {
                         return Some(Event {
                             petal_name: "llama-cpp".to_string(),
                             event_name: "create_failed".to_string(),
-                            model_name: model_name.clone(),
                             payload: Types::Message(format!("HF Download failed: {err}")),
                         });
                     }
@@ -571,7 +570,6 @@ impl PetalCli for LlamaCppCli {
             return Some(Event {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "create".to_string(),
-                model_name: model_name.clone(),
                 payload: Types::Message("Model successfully registered".to_string()),
             });
         }
@@ -581,7 +579,6 @@ impl PetalCli for LlamaCppCli {
             return Some(Event {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "load".to_string(),
-                model_name: model_name.clone(),
                 payload: Types::Message(format!("Model {} is loaded", model_name)),
             });
         }
@@ -592,22 +589,15 @@ impl PetalCli for LlamaCppCli {
             return Some(Event {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "unload".to_string(),
-                model_name: model_name.clone(),
                 payload: Types::Message(format!("Model {} has been unloaded", model_name)),
             });
         }
         if let Some(ask_matches) = matches.subcommand_matches("ask") {
             let prompt = ask_matches.get_one::<String>("prompt")?;
 
-            let model_name = match ask_matches.get_one::<String>("model") {
-                Some(name) => name.to_string(),
-                None => String::from("default"),
-            };
-
             return Some(Event {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "ask".to_string(),
-                model_name,
                 payload: Types::ChatMessage {
                     role: "user".to_string(),
                     message: prompt.to_string(),
@@ -618,7 +608,6 @@ impl PetalCli for LlamaCppCli {
             return Some(Event {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "get_models".to_string(),
-                model_name: "none".to_string(),
                 payload: Types::Message(String::new()),
             });
         }

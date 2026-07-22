@@ -1,5 +1,6 @@
-use crate::{Event, PetalKind, Types};
+use crate::{PetalKind, Types};
 use async_trait::async_trait;
+use chryzantema_proto::Event;
 
 #[async_trait]
 pub trait DynamicPetal: Send + Sync + 'static {

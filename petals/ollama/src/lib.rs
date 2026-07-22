@@ -1,4 +1,5 @@
-use chryzantema_sdk::{Event, PetalCli, PetalStruct, PluginEntry, REGISTERED_PLUGINS, Types};
+use chryzantema_proto::Event;
+use chryzantema_sdk::{PetalCli, PetalStruct, PluginEntry, REGISTERED_PLUGINS, Types};
 use linkme::distributed_slice;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -102,7 +103,6 @@ impl PetalCli for OllamaCli {
         Some(Event {
             petal_name: "ollama".to_string(),
             event_name: "get_response".to_string(),
-            model_name: "gemma3".to_string(),
             payload: Types::ChatMessage {
                 role: "user".to_string(),
                 message: prompt.clone(),

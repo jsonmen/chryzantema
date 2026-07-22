@@ -1,7 +1,8 @@
 use chryzantema_config::Settings;
 use chryzantema_core::run_server;
 use chryzantema_pm::initialize_system;
-use chryzantema_sdk::{Event, Types, receive_event, send_event};
+use chryzantema_proto::{Event, receive_event, send_event};
+use chryzantema_types::Types;
 use clap::{Arg, ArgMatches, Command};
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
@@ -33,11 +34,6 @@ fn build_cli() -> Command {
                         .help("Name of the event"),
                 )
                 .arg(
-                    Arg::new("model_name")
-                        .required(true)
-                        .help("Name of the model"),
-                )
-                .arg(
                     Arg::new("payload")
                         .required(true)
                         .help("The payload string"),
@@ -52,7 +48,6 @@ async fn handle_send(
 ) -> anyhow::Result<()> {
     let petal_name = sub_m.get_one::<String>("petal_name").cloned().unwrap();
     let event_name = sub_m.get_one::<String>("event_name").cloned().unwrap();
-    let model_name = sub_m.get_one::<String>("model_name").cloned().unwrap();
     let payload_raw = sub_m.get_one::<String>("payload").cloned().unwrap();
 
     // Auto-detect JSON and convert to Types::Custom
@@ -65,7 +60,6 @@ async fn handle_send(
     let event = Event {
         petal_name: petal_name.clone(),
         event_name,
-        model_name,
         payload: payload,
     };
 

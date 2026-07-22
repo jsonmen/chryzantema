@@ -8,7 +8,9 @@ clap = "4.6.1"
 chryzantema-core = {path = "../chryzantema-core"}
 chryzantema-config = {path = "../chryzantema-config"}
 chryzantema-pm = {path = "../chryzantema-pm"}
+chryzantema-proto = {path = "../chryzantema-proto"}
 chryzantema-sdk = {path = "../chryzantema-sdk"}
+chryzantema-types = {path = "../chryzantema-types"}
 tokio = { version = "1.52.3", features = ["full"] }
 anyhow = "1.0.103"
 rustyline = "18.0.1"

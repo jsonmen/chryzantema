@@ -1,14 +1,5 @@
-use crate::Types;
-use serde::{Deserialize, Serialize};
+use crate::Event;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Event {
-    pub petal_name: String,
-    pub event_name: String,
-    pub model_name: String,
-    pub payload: Types,
-}
 
 /// Serializes and sends an event over an asynchronous stream.
 /// It uses a 4-byte big-endian length prefix so the receiver knows how much to read.

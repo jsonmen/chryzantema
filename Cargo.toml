@@ -6,10 +6,10 @@ panic = 'unwind'
 
 [workspace]
 members = ["blossoms/chz", "crates/chryzantema", "crates/chryzantema-config",
-    "crates/chryzantema-core", 
-    "crates/chryzantema-pm",
-    "crates/chryzantema-sdk",
-    "crates/chryzantema-types", 
+    "crates/chryzantema-core", "crates/chryzantema-petal", 
+    "crates/chryzantema-pm", "crates/chryzantema-proto",
+    "crates/chryzantema-sdk", "crates/chryzantema-traits",
+    "crates/chryzantema-types", "crates/chryzantema-wasm-petal", 
     "petals/*",
 ]
 

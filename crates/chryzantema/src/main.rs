@@ -53,23 +53,46 @@ async fn handle_send(
     let petal_name = sub_m.get_one::<String>("petal_name").cloned().unwrap();
     let event_name = sub_m.get_one::<String>("event_name").cloned().unwrap();
     let model_name = sub_m.get_one::<String>("model_name").cloned().unwrap();
-    let payload = sub_m.get_one::<String>("payload").cloned().unwrap();
+    let payload_raw = sub_m.get_one::<String>("payload").cloned().unwrap();
+
+    // Auto-detect JSON and convert to Types::Custom
+    let payload = if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&payload_raw) {
+        Types::Custom(json_val)
+    } else {
+        Types::Message(payload_raw)
+    };
 
     let event = Event {
-        petal_name,
+        petal_name: petal_name.clone(),
         event_name,
         model_name,
-        payload: Types::Message(payload),
+        payload: payload,
     };
 
     send_event(writer, &event).await?;
     let response_event = receive_event(reader).await?;
 
     match response_event.payload {
-        Types::Message(response) => println!("{}", response),
-        Types::ChatMessage { role: _, message } => println!("{}", message),
-        Types::ErrorMessage(e) => eprintln!("Error from petal: {}", e),
+        Types::Trigger => {
+            println!("⚡ [Trigger] Received empty trigger from '{petal_name}'");
+        }
+        Types::Message(msg) => {
+            println!("Message: {msg}");
+        }
+        Types::ChatMessage { role, message } => {
+            println!("💬 [{role}]");
+            println!("Message: {message}");
+        }
+        Types::Custom(value) => {
+            println!("📦 [Custom Payload]:");
+            let pretty_json = serde_json::to_string_pretty(&value)?;
+            println!("{pretty_json}");
+        }
+        Types::ErrorMessage(err) => {
+            eprintln!("❌ Error from '{petal_name}': {err}");
+        }
     }
+
     Ok(())
 }
 

@@ -1,13 +1,14 @@
 use crate::{DynamicPetal, Types};
 use async_trait::async_trait;
 use chryzantema_config::get_cache_dir;
-use extism::{
-    CurrentPlugin, Error, Function, Manifest, Plugin, UserData, Val, ValType, Wasm, host_fn,
-};
+use extism::{CurrentPlugin, Error, Function, Manifest, Plugin, UserData, Val, ValType, Wasm};
+use futures_util::StreamExt;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use tokio::fs::File as AsyncFile;
+use tokio::io::AsyncWriteExt;
 
 pub struct WasmPetal {
     name: String,
@@ -39,8 +40,11 @@ pub fn download_hf_model_cb(
 
     fs::create_dir_all(&local_dir)?;
 
+    // Download to a .tmp file first to prevent partial downloads from caching if interupted
+    let temp_filepath = local_dir.join(format!("{}.tmp", filename));
+
     let handle = tokio::runtime::Handle::current();
-    let download_result = handle.block_on(async {
+    handle.block_on(async {
         let response = reqwest::get(&url).await?;
         if !response.status().is_success() {
             anyhow::bail!(
@@ -48,12 +52,22 @@ pub fn download_hf_model_cb(
                 response.status()
             );
         }
-        let bytes = response.bytes().await?;
-        Ok::<_, Error>(bytes)
+
+        let mut file = AsyncFile::create(&temp_filepath).await?;
+        let mut stream = response.bytes_stream();
+
+        // Stream chunks directly onto the disk as they arrive
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk?;
+            file.write_all(&bytes[..]).await?;
+        }
+
+        file.flush().await?;
+        Ok::<_, Error>(())
     })?;
 
-    let mut file = File::create(&local_filepath)?;
-    file.write_all(&download_result)?;
+    // Rename the temporary file to its final destination
+    fs::rename(&temp_filepath, &local_filepath)?;
 
     // Safely write the return path back into the Wasm plugin's runtime memory
     let path_str = local_filepath.to_string_lossy().to_string();

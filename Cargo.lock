@@ -448,6 +448,7 @@ dependencies = [
  "chryzantema-sdk",
  "chryzantema-types",
  "clap",
+ "llama-cpp",
  "rustyline",
  "serde_json",
  "shell-words",

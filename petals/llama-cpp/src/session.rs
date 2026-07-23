@@ -1,0 +1,145 @@
+use crate::types::LlamaParameters;
+use anyhow::Context;
+use llama_cpp_2::{
+    context::{LlamaContext, params::LlamaContextParams},
+    llama_backend::LlamaBackend,
+    llama_batch::LlamaBatch,
+    model::{AddBos, LlamaChatMessage, LlamaChatTemplate, LlamaModel},
+    sampling::LlamaSampler,
+};
+use ouroboros::self_referencing;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+pub struct LlamaContextSend<'a>(pub LlamaContext<'a>);
+pub struct LlamaSamplerSend(pub LlamaSampler);
+
+unsafe impl<'a> Send for LlamaContextSend<'a> {}
+unsafe impl<'a> Sync for LlamaContextSend<'a> {}
+unsafe impl Send for LlamaSamplerSend {}
+unsafe impl Sync for LlamaSamplerSend {}
+
+#[self_referencing]
+pub struct LlamaSession {
+    pub model_name: String,
+    pub active_model: LlamaModel,
+    pub system_prompt: String,
+    pub params: LlamaParameters,
+    pub active_sampler: LlamaSamplerSend,
+    pub history: Vec<LlamaChatMessage>,
+    pub n_past: i32,
+    #[borrows(active_model)]
+    #[not_covariant]
+    pub active_context: LlamaContextSend<'this>,
+}
+
+impl LlamaSession {
+    /// Creates a new self-referencing session safely within the module scope
+    pub fn new_session(
+        model_name: String,
+        active_model: LlamaModel,
+        system_prompt: String,
+        params: LlamaParameters,
+        active_sampler: LlamaSamplerSend,
+        backend: Arc<LlamaBackend>,
+        ctx_params: LlamaContextParams,
+    ) -> Self {
+        LlamaSessionBuilder {
+            model_name,
+            active_model,
+            system_prompt,
+            params,
+            active_sampler,
+            history: Vec::new(),
+            n_past: 0,
+            active_context_builder: move |model_ref| {
+                let ctx = model_ref
+                    .new_context(&backend, ctx_params)
+                    .expect("unable to create llama_context");
+                LlamaContextSend(ctx)
+            },
+        }
+        .build()
+    }
+
+    /// Handles prompt tokenization, context decoding, and response sampling
+    pub fn ask(&mut self, role: String, message: String) -> anyhow::Result<String> {
+        self.with_mut(|fields| -> anyhow::Result<String> {
+            let model = fields.active_model;
+            let sampler = &mut fields.active_sampler.0;
+            let ctx = &mut fields.active_context.0;
+            let n_past = fields.n_past;
+            let history = fields.history;
+            let system_prompt = fields.system_prompt;
+            let params = fields.params;
+
+            let template = LlamaChatTemplate::new("chatml")?;
+            let is_history_empty = history.is_empty();
+
+            if is_history_empty {
+                history.push(LlamaChatMessage::new(
+                    "system".to_string(),
+                    system_prompt.clone(),
+                )?);
+            }
+            history.push(LlamaChatMessage::new(role, message)?);
+
+            let prompt = if is_history_empty {
+                model.apply_chat_template(&template, history, true)?
+            } else {
+                let last_prompt = &history[history.len() - 1..];
+                model.apply_chat_template(&template, last_prompt, true)?
+            };
+
+            let tokens = model
+                .str_to_token(&prompt, AddBos::Never)
+                .with_context(|| "failed to tokenize prompt")?;
+
+            let mut batch = LlamaBatch::new(params.batch_size as usize, 1);
+            let last_index = tokens.len() - 1;
+
+            for (i, &token) in tokens.iter().enumerate() {
+                sampler.accept(token);
+                batch.add(token, *n_past + i as i32, &[0], i == last_index)?;
+            }
+
+            ctx.decode(&mut batch)
+                .with_context(|| format!("initial decode failed, n_ctx: {}", ctx.n_ctx()))?;
+            *n_past += batch.n_tokens();
+
+            let mut decoder = encoding_rs::UTF_8.new_decoder();
+            let mut response_text = String::new();
+            let n_ctx = ctx.n_ctx();
+
+            while (*n_past).try_into().unwrap_or(0) < n_ctx {
+                let next_token = sampler.sample(ctx, batch.n_tokens() - 1);
+                sampler.accept(next_token);
+
+                if model.is_eog_token(next_token) {
+                    break;
+                }
+                let output_piece = model.token_to_piece(next_token, &mut decoder, true, None)?;
+                response_text.push_str(&output_piece);
+                batch.clear();
+                batch.add(next_token, *n_past, &[0], true)?;
+                ctx.decode(&mut batch)
+                    .with_context(|| "failed to eval next token")?;
+                *n_past += 1;
+            }
+
+            history.push(LlamaChatMessage::new(
+                "assistant".to_string(),
+                response_text.clone(),
+            )?);
+            Ok(response_text)
+        })
+    }
+}
+
+pub struct LlamaCppContext {
+    pub backend: Arc<LlamaBackend>,
+    pub active_sessions: Arc<Mutex<HashMap<String, LlamaSession>>>,
+    pub default_model_key: Arc<Mutex<Option<String>>>,
+}

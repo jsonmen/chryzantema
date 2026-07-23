@@ -1,3 +1,4 @@
+mod petals;
 use chryzantema_config::Settings;
 use chryzantema_core::run_server;
 use chryzantema_pm::initialize_system;
@@ -40,7 +41,22 @@ fn build_cli() -> Command {
                 ),
         )
 }
+fn parse_chat_prefix(input: &str) -> Option<(String, String)> {
+    let trimmed = input.trim();
+    if !trimmed.starts_with('@') {
+        return None;
+    }
 
+    // Must match `@<role>: <message>` where role contains no spaces
+    let (role_part, msg_part) = trimmed[1..].split_once(':')?;
+    let role = role_part.trim();
+
+    if !role.is_empty() && !role.contains(char::is_whitespace) {
+        Some((role.to_string(), msg_part.trim_start().to_string()))
+    } else {
+        None
+    }
+}
 async fn handle_send(
     sub_m: &ArgMatches,
     writer: &mut WriteHalf<UnixStream>,
@@ -50,41 +66,37 @@ async fn handle_send(
     let event_name = sub_m.get_one::<String>("event_name").cloned().unwrap();
     let payload_raw = sub_m.get_one::<String>("payload").cloned().unwrap();
 
-    // Auto-detect JSON and convert to Types::Custom
-    let payload = if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&payload_raw) {
+    // REPL Prefix Shortcut: `@user: message` or `@system: message`
+    let payload = if let Some((role, msg)) = parse_chat_prefix(&payload_raw) {
+        Types::ChatMessage { role, message: msg }
+    }
+    // Auto-detect JSON
+    else if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&payload_raw) {
         Types::Custom(json_val)
-    } else {
+    }
+    // Default Plain Message
+    else {
         Types::Message(payload_raw)
     };
 
     let event = Event {
         petal_name: petal_name.clone(),
         event_name,
-        payload: payload,
+        payload,
     };
 
     send_event(writer, &event).await?;
     let response_event = receive_event(reader).await?;
 
     match response_event.payload {
-        Types::Trigger => {
-            println!("⚡ [Trigger] Received empty trigger from '{petal_name}'");
-        }
-        Types::Message(msg) => {
-            println!("Message: {msg}");
-        }
-        Types::ChatMessage { role, message } => {
-            println!("💬 [{role}]");
-            println!("Message: {message}");
-        }
+        Types::Trigger => println!("⚡ [Trigger] Received empty trigger from '{petal_name}'"),
+        Types::Message(msg) => println!("Message: {msg}"),
+        Types::ChatMessage { role, message } => println!("💬 [{role}]: {message}"),
         Types::Custom(value) => {
             println!("📦 [Custom Payload]:");
-            let pretty_json = serde_json::to_string_pretty(&value)?;
-            println!("{pretty_json}");
+            println!("{}", serde_json::to_string_pretty(&value)?);
         }
-        Types::ErrorMessage(err) => {
-            eprintln!("❌ Error from '{petal_name}': {err}");
-        }
+        Types::ErrorMessage(err) => eprintln!("❌ Error from '{petal_name}': {err}"),
     }
 
     Ok(())

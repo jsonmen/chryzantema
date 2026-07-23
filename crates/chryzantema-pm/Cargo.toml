@@ -13,3 +13,4 @@ chryzantema-petal = {path = "../chryzantema-petal"}
 tokio = { version = "1.49.0", features = ["full"] }
 clap = "4.5.58"
 anyhow = "1.0.102"
+chryzantema-wasm-petal = { version = "0.1.0", path = "../chryzantema-wasm-petal" }

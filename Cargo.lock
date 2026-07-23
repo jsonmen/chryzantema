@@ -499,6 +499,7 @@ dependencies = [
  "chryzantema-sdk",
  "chryzantema-traits",
  "chryzantema-types",
+ "chryzantema-wasm-petal",
  "clap",
  "tokio",
 ]
@@ -558,6 +559,18 @@ dependencies = [
 [[package]]
 name = "chryzantema-wasm-petal"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "chryzantema-config",
+ "chryzantema-traits",
+ "chryzantema-types",
+ "extism",
+ "futures-util",
+ "reqwest 0.13.4",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "chz"

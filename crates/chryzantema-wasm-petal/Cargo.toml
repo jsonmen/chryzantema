@@ -4,3 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anyhow = "1.0.104"
+async-trait = "0.1.91"
+chryzantema-config = { version = "0.1.0", path = "../chryzantema-config" }
+chryzantema-traits = { version = "0.1.0", path = "../chryzantema-traits" }
+chryzantema-types = { version = "0.1.0", path = "../chryzantema-types" }
+extism = "1.30.0"
+futures-util = "0.3.33"
+reqwest = "0.13.4"
+serde_json = "1.0.151"
+tokio = "1.53.1"

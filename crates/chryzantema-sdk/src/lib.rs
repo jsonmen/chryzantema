@@ -1,16 +1,1 @@
-pub mod wasm_petal;
-pub use wasm_petal::WasmPetal;
 
-pub static CONFIG_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-
-pub fn get_config_dir() -> std::path::PathBuf {
-    CONFIG_DIR
-        .get_or_init(|| {
-            let proj_dirs =
-                directories::ProjectDirs::from("com", "jsonmen", "chryzantema").unwrap();
-            let config_dir = proj_dirs.config_dir();
-            std::fs::create_dir_all(config_dir).unwrap();
-            config_dir.to_path_buf()
-        })
-        .clone()
-}

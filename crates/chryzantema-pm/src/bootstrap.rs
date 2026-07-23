@@ -1,8 +1,8 @@
 use crate::{PetalCliManager, PetalManager, fetch_wasm_petals};
 use chryzantema_config::initialize_environment;
 use chryzantema_petal::PETAL_REGISTRY;
-use chryzantema_sdk::WasmPetal;
 use chryzantema_traits::DynamicPetal;
+use chryzantema_wasm_petal::WasmPetal;
 
 /// Initializes the backend system.
 /// Automatically discovers and registers all petals using the compile-time linker slice.

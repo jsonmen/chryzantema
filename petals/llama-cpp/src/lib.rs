@@ -1,7 +1,8 @@
 use anyhow::{Context, bail};
+use chryzantema_petal::{PETAL_REGISTRY, Petal, PetalEntry};
 use chryzantema_proto::Event;
-use chryzantema_sdk::{PetalStruct, PluginEntry, REGISTERED_PLUGINS, Types};
 use chryzantema_traits::PetalCli;
+use chryzantema_types::Types;
 use clap::{Args, Command, FromArgMatches};
 use core::num::NonZeroU32;
 use directories::ProjectDirs;
@@ -189,14 +190,14 @@ pub struct LlamaCppContext {
     pub default_model_key: Arc<Mutex<Option<String>>>,
 }
 
-pub fn bootstrap_llama_cpp() -> PetalStruct<LlamaCppContext> {
+pub fn bootstrap_llama_cpp() -> Petal<LlamaCppContext> {
     let context = LlamaCppContext {
         backend: Arc::new(LlamaBackend::init().expect("Backend initialization failure")),
         active_sessions: Arc::new(Mutex::new(HashMap::new())),
         default_model_key: Arc::new(Mutex::new(None)),
     };
 
-    let mut plugin = PetalStruct::new("llama-cpp", context);
+    let mut plugin = Petal::new("llama-cpp", context);
 
     // --- Event: ask ---
     plugin.register_event("ask", |payload, ctx| {
@@ -616,8 +617,8 @@ impl PetalCli for LlamaCppCli {
     }
 }
 
-#[distributed_slice(REGISTERED_PLUGINS)]
-static LLAMA_CPP_ENTRY: PluginEntry = PluginEntry {
+#[distributed_slice(PETAL_REGISTRY)]
+static LLAMA_CPP_ENTRY: PetalEntry = PetalEntry {
     name: "llama-cpp",
     create_petal: || Box::new(bootstrap_llama_cpp()),
     create_cli: || Box::new(LlamaCppCli),

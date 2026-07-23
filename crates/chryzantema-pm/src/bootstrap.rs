@@ -1,6 +1,7 @@
 use crate::{PetalCliManager, PetalManager, fetch_wasm_petals};
 use chryzantema_config::initialize_environment;
-use chryzantema_sdk::{REGISTERED_PLUGINS, WasmPetal};
+use chryzantema_petal::PETAL_REGISTRY;
+use chryzantema_sdk::WasmPetal;
 use chryzantema_traits::DynamicPetal;
 
 /// Initializes the backend system.
@@ -9,7 +10,7 @@ pub fn initialize_system() -> PetalManager {
     initialize_environment().unwrap();
     let mut pm = PetalManager::default();
 
-    for entry in REGISTERED_PLUGINS {
+    for entry in PETAL_REGISTRY {
         // Instantiate the type-erased Box<dyn DynamicPetal>
         let petal = (entry.create_petal)();
 
@@ -33,7 +34,7 @@ pub fn initialize_system() -> PetalManager {
 pub fn initialize_cli() -> PetalCliManager {
     let mut cli = PetalCliManager::default();
 
-    for entry in REGISTERED_PLUGINS {
+    for entry in PETAL_REGISTRY {
         let cli_handler = (entry.create_cli)();
 
         // Register via your boxed CLI interface method

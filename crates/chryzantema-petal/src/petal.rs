@@ -11,13 +11,13 @@ pub type AsyncEventCallback<Ctx> = Box<
         + Sync,
 >;
 
-pub struct PetalStruct<Ctx> {
+pub struct Petal<Ctx> {
     pub name: String,
     pub context: Ctx,
     pub events: HashMap<String, AsyncEventCallback<Ctx>>,
 }
 
-impl<Ctx> PetalStruct<Ctx> {
+impl<Ctx> Petal<Ctx> {
     pub fn new(name: &str, context: Ctx) -> Self {
         Self {
             name: name.to_string(),
@@ -43,7 +43,7 @@ impl<Ctx> PetalStruct<Ctx> {
 }
 
 #[async_trait]
-impl<Ctx: Send + Sync + 'static> DynamicPetal for PetalStruct<Ctx> {
+impl<Ctx: Send + Sync + 'static> DynamicPetal for Petal<Ctx> {
     fn name(&self) -> &str {
         &self.name
     }

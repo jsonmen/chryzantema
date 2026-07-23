@@ -1,6 +1,7 @@
+use chryzantema_petal::{PETAL_REGISTRY, Petal, PetalEntry};
 use chryzantema_proto::Event;
-use chryzantema_sdk::{PetalStruct, PluginEntry, REGISTERED_PLUGINS, Types};
 use chryzantema_traits::PetalCli;
+use chryzantema_types::Types;
 use linkme::distributed_slice;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -48,13 +49,13 @@ impl OllamaContext {
 }
 
 /// Initializer configuring the PetalStruct with Ollama contextual states and routes
-pub fn bootstrap_ollama() -> PetalStruct<OllamaContext> {
+pub fn bootstrap_ollama() -> Petal<OllamaContext> {
     let context = OllamaContext {
         client: Client::new(),
         default_model: "gemma3".to_string(),
     };
 
-    let mut plugin = PetalStruct::new("ollama", context);
+    let mut plugin = Petal::new("ollama", context);
 
     // Register the event handler routes
     plugin.register_event("get_response", |payload, ctx| {
@@ -112,8 +113,8 @@ impl PetalCli for OllamaCli {
     }
 }
 
-#[distributed_slice(REGISTERED_PLUGINS)]
-static OLLAMA_ENTRY: PluginEntry = PluginEntry {
+#[distributed_slice(PETAL_REGISTRY)]
+static OLLAMA_ENTRY: PetalEntry = PetalEntry {
     name: "ollama",
     create_petal: || Box::new(bootstrap_ollama()),
     create_cli: || Box::new(OllamaCli),

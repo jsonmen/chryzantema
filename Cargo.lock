@@ -494,6 +494,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chryzantema-config",
+ "chryzantema-petal",
  "chryzantema-proto",
  "chryzantema-sdk",
  "chryzantema-traits",
@@ -2463,8 +2464,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "chryzantema-petal",
  "chryzantema-proto",
  "chryzantema-sdk",
+ "chryzantema-traits",
+ "chryzantema-types",
  "clap",
  "directories",
  "encoding_rs",
@@ -2809,9 +2813,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "chryzantema-petal",
  "chryzantema-proto",
  "chryzantema-sdk",
  "chryzantema-traits",
+ "chryzantema-types",
  "clap",
  "linkme",
  "reqwest 0.13.4",

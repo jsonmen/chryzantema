@@ -1,12 +1,4 @@
-pub mod kind;
-pub mod petal;
-pub mod petal_reg;
 pub mod wasm_petal;
-
-pub use chryzantema_types::Types;
-pub use kind::PetalKind;
-pub use petal::PetalStruct;
-pub use petal_reg::{PluginEntry, REGISTERED_PLUGINS};
 pub use wasm_petal::WasmPetal;
 
 pub static CONFIG_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
@@ -21,12 +13,4 @@ pub fn get_config_dir() -> std::path::PathBuf {
             config_dir.to_path_buf()
         })
         .clone()
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn check_message() {
-        println!("{:?}", Types::Message(String::from("Hello")));
-    }
 }

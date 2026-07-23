@@ -8,7 +8,9 @@ anyhow = "1.0.101"
 async-trait = "0.1.89"
 chryzantema-sdk = { path = "../../crates/chryzantema-sdk" }
 chryzantema-proto = { path = "../../crates/chryzantema-proto" }
-chryzantema-traits = { path = "../../crates/chryzantema-trait" }
+chryzantema-traits = { path = "../../crates/chryzantema-traits" }
+chryzantema-types = { path = "../../crates/chryzantema-types" }
+chryzantema-petal = { path = "../../crates/chryzantema-petal" }
 clap = "4.5.58"
 directories = "6.0.0"
 encoding_rs = "0.8.35"

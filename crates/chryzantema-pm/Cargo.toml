@@ -9,6 +9,7 @@ chryzantema-traits = {path = "../chryzantema-traits"}
 chryzantema-types = {path = "../chryzantema-types"}
 chryzantema-config = {path = "../chryzantema-config"}
 chryzantema-proto = {path = "../chryzantema-proto"}
+chryzantema-petal = {path = "../chryzantema-petal"}
 tokio = { version = "1.49.0", features = ["full"] }
 clap = "4.5.58"
 anyhow = "1.0.102"

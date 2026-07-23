@@ -5,6 +5,8 @@ edition = "2024"
 
 [dependencies]
 chryzantema-sdk = {path = "../chryzantema-sdk"}
+chryzantema-traits = {path = "../chryzantema-traits"}
+chryzantema-types = {path = "../chryzantema-types"}
 chryzantema-config = {path = "../chryzantema-config"}
 chryzantema-proto = {path = "../chryzantema-proto"}
 tokio = { version = "1.49.0", features = ["full"] }

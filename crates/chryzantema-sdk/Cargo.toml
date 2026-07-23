@@ -15,6 +15,7 @@ tokio = { version = "1.49.0", features = ["full"] }
 chryzantema-config = { path = "../../crates/chryzantema-config" }
 chryzantema-types = {path = "../chryzantema-types"}
 chryzantema-proto = {path = "../chryzantema-proto"}
+chryzantema-traits = {path = "../chryzantema-traits"}
 reqwest = {version = "0.13.4", features = ["stream"]}
 extism = "1.30.0"
 futures-util = "0.3.33"

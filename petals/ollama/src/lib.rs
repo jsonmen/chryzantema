@@ -1,5 +1,6 @@
 use chryzantema_proto::Event;
-use chryzantema_sdk::{PetalCli, PetalStruct, PluginEntry, REGISTERED_PLUGINS, Types};
+use chryzantema_sdk::{PetalStruct, PluginEntry, REGISTERED_PLUGINS, Types};
+use chryzantema_traits::PetalCli;
 use linkme::distributed_slice;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};

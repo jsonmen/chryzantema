@@ -1,6 +1,7 @@
-use crate::{DynamicPetal, Types};
 use async_trait::async_trait;
 use chryzantema_config::get_cache_dir;
+use chryzantema_traits::DynamicPetal;
+use chryzantema_types::Types;
 use extism::{CurrentPlugin, Error, Function, Manifest, Plugin, UserData, Val, ValType, Wasm};
 use futures_util::StreamExt;
 use std::fs::{self, File};

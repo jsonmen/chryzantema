@@ -1,14 +1,12 @@
 pub mod kind;
 pub mod petal;
 pub mod petal_reg;
-pub mod traits;
 pub mod wasm_petal;
 
 pub use chryzantema_types::Types;
 pub use kind::PetalKind;
 pub use petal::PetalStruct;
 pub use petal_reg::{PluginEntry, REGISTERED_PLUGINS};
-pub use traits::{DynamicPetal, PetalCli};
 pub use wasm_petal::WasmPetal;
 
 pub static CONFIG_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();

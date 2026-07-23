@@ -1,4 +1,4 @@
-use crate::{DynamicPetal, PetalCli};
+use chryzantema_traits::{DynamicPetal, PetalCli};
 use linkme::distributed_slice;
 
 pub struct PluginEntry {

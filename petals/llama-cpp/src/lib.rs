@@ -1,6 +1,7 @@
 use anyhow::{Context, bail};
 use chryzantema_proto::Event;
-use chryzantema_sdk::{PetalCli, PetalStruct, PluginEntry, REGISTERED_PLUGINS, Types};
+use chryzantema_sdk::{PetalStruct, PluginEntry, REGISTERED_PLUGINS, Types};
+use chryzantema_traits::PetalCli;
 use clap::{Args, Command, FromArgMatches};
 use core::num::NonZeroU32;
 use directories::ProjectDirs;

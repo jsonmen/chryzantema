@@ -4,3 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+chryzantema-types = {path = "../chryzantema-types"}
+chryzantema-proto = {path = "../chryzantema-proto"}
+anyhow = "1.0.104"
+async-trait = "0.1.91"
+clap = "4.6.4"

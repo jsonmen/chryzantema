@@ -213,3 +213,25 @@ pub fn get_model(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
         "Incorrect datatype (Expected Types::Message containing model name)".to_string(),
     )))
 }
+
+#[plugin_fn]
+pub fn list_models(Json(_payload): Json<Types>) -> FnResult<Json<Types>> {
+    // 1. Read the models database file from host cache storage
+    let current_models: BTreeMap<String, ModelEntry> = unsafe {
+        match read_cache_file("models.json".to_string()) {
+            Ok(existing_content) => serde_json::from_str(&existing_content).unwrap_or_default(),
+            Err(_) => BTreeMap::new(),
+        }
+    };
+
+    // 2. Collect model names (keys of the BTreeMap)
+    let model_names: Vec<String> = current_models.keys().cloned().collect();
+
+    // 3. Convert vector to serde_json::Value and return in Types::Custom
+    match serde_json::to_value(model_names) {
+        Ok(json_value) => Ok(Json(Types::Custom(json_value))),
+        Err(_) => Ok(Json(Types::ErrorMessage(
+            "Failed to serialize model list into Custom value".to_string(),
+        ))),
+    }
+}

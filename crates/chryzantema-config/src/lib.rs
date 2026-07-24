@@ -33,6 +33,9 @@ pub fn initialize_environment() -> std::io::Result<()> {
 
     Ok(())
 }
+pub fn get_socket_path() -> anyhow::Result<PathBuf> {
+    Ok(Settings::default().socket_path)
+}
 pub fn get_cache_dir() -> anyhow::Result<PathBuf> {
     let dirs = ProjectDirs::from("org", "jsonmen", "chryzantema").ok_or_else(|| {
         std::io::Error::new(

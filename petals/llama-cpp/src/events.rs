@@ -13,6 +13,20 @@ struct LoadedModelPayload {
     pub entry: ModelEntry,
 }
 
+#[derive(Deserialize)]
+struct ChatMsgPayload {
+    role: String,
+    message: String,
+}
+
+#[derive(Deserialize)]
+struct ChatMetaPayload {
+    title: String,
+    creation_date: String,
+    last_message_date: String,
+    messages: Vec<ChatMsgPayload>,
+}
+
 pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
     // --- Event: ask ---
     plugin.register_event("ask", |payload, ctx| {
@@ -40,6 +54,57 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 }
             } else {
                 Ok(Types::ErrorMessage("Wrong data type for 'ask'".to_string()))
+            }
+        })
+    });
+
+    // --- Event: load_chat ---
+    plugin.register_event("load_chat", |payload, ctx| {
+        let active_sessions = ctx.active_sessions.clone();
+        let default_model_key = ctx.default_model_key.clone();
+
+        Box::pin(async move {
+            if let Types::Custom(value) = payload {
+                let meta_payload: ChatMetaPayload = match serde_json::from_value(value) {
+                    Ok(parsed) => parsed,
+                    Err(e) => {
+                        return Ok(Types::ErrorMessage(format!(
+                            "Failed to parse ChatMeta payload: {:?}",
+                            e
+                        )));
+                    }
+                };
+
+                let mut sessions = active_sessions
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+                let default_key_lock = default_model_key
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+
+                let target_model = default_key_lock
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("No default model loaded in session"))?;
+
+                if let Some(session) = sessions.get_mut(target_model) {
+                    let chat_tuples: Vec<(String, String)> = meta_payload
+                        .messages
+                        .into_iter()
+                        .map(|m| (m.role, m.message))
+                        .collect();
+
+                    session.load_chat_history(chat_tuples)?;
+                    Ok(Types::Message(format!(
+                        "Successfully loaded chat '{}' into active session",
+                        meta_payload.title
+                    )))
+                } else {
+                    Ok(Types::ErrorMessage("No active session loaded".to_string()))
+                }
+            } else {
+                Ok(Types::ErrorMessage(
+                    "Expected Types::Custom payload for load_chat".to_string(),
+                ))
             }
         })
     });

@@ -8,10 +8,8 @@ use llama_cpp_2::{
     sampling::LlamaSampler,
 };
 use ouroboros::self_referencing;
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 pub struct LlamaContextSend<'a>(pub LlamaContext<'a>);
 pub struct LlamaSamplerSend(pub LlamaSampler);
@@ -29,6 +27,7 @@ pub struct LlamaSession {
     pub params: LlamaParameters,
     pub active_sampler: LlamaSamplerSend,
     pub history: Vec<LlamaChatMessage>,
+    pub chat_mode: bool,
     pub n_past: i32,
     #[borrows(active_model)]
     #[not_covariant]
@@ -53,6 +52,7 @@ impl LlamaSession {
             params,
             active_sampler,
             history: Vec::new(),
+            chat_mode: false,
             n_past: 0,
             active_context_builder: move |model_ref| {
                 let ctx = model_ref
@@ -74,6 +74,14 @@ impl LlamaSession {
             let history = fields.history;
             let system_prompt = fields.system_prompt;
             let params = fields.params;
+            let chat_mode = *fields.chat_mode;
+
+            // If not in chat mode, reset context & clear history on each prompt call
+            if !chat_mode {
+                history.clear();
+                *n_past = 0;
+                ctx.clear_kv_cache();
+            }
 
             let template = LlamaChatTemplate::new("chatml")?;
             let is_history_empty = history.is_empty();
@@ -86,7 +94,7 @@ impl LlamaSession {
             }
             history.push(LlamaChatMessage::new(role, message)?);
 
-            let prompt = if is_history_empty {
+            let prompt = if is_history_empty || !chat_mode {
                 model.apply_chat_template(&template, history, true)?
             } else {
                 let last_prompt = &history[history.len() - 1..];
@@ -129,15 +137,83 @@ impl LlamaSession {
                 *n_past += 1;
             }
 
-            history.push(LlamaChatMessage::new(
-                "assistant".to_string(),
-                response_text.clone(),
-            )?);
+            if chat_mode {
+                history.push(LlamaChatMessage::new(
+                    "assistant".to_string(),
+                    response_text.clone(),
+                )?);
+            }
+
             Ok(response_text)
         })
     }
-}
 
+    /// Loads history from ChatMeta struct, populates the KV cache, and enables chat mode
+    pub fn load_chat_history(&mut self, messages: Vec<(String, String)>) -> anyhow::Result<()> {
+        self.with_mut(|fields| -> anyhow::Result<()> {
+            let model = fields.active_model;
+            let sampler = &mut fields.active_sampler.0;
+            let ctx = &mut fields.active_context.0;
+            let n_past = fields.n_past;
+            let history = fields.history;
+            let params = fields.params;
+
+            // 1. Reset existing context & state
+            history.clear();
+            *n_past = 0;
+            ctx.clear_kv_cache();
+
+            // 2. Build Rust-side history vector
+            history.push(LlamaChatMessage::new(
+                "system".to_string(),
+                fields.system_prompt.clone(),
+            )?);
+
+            for (role, msg) in messages {
+                history.push(LlamaChatMessage::new(role, msg)?);
+            }
+
+            // 3. Format and tokenize full history into LLM prompt
+            let template = LlamaChatTemplate::new("chatml")?;
+            let full_prompt = model.apply_chat_template(&template, history, true)?;
+
+            let tokens = model
+                .str_to_token(&full_prompt, AddBos::Never)
+                .with_context(|| "failed to tokenize loaded chat history")?;
+
+            if tokens.is_empty() {
+                *fields.chat_mode = true;
+                return Ok(());
+            }
+
+            // 4. Decode history tokens into KV cache in batch chunks
+            let batch_size = params.batch_size as usize;
+            let mut batch = LlamaBatch::new(batch_size, 1);
+            let last_token_idx = tokens.len() - 1;
+
+            for (i, &token) in tokens.iter().enumerate() {
+                sampler.accept(token);
+                // logits set to true only for the very last token
+                batch.add(token, *n_past + i as i32, &[0], i == last_token_idx)?;
+
+                // Decode whenever batch fills up or on the final token
+                if batch.n_tokens() as usize == batch_size || i == last_token_idx {
+                    ctx.decode(&mut batch).with_context(|| {
+                        format!(
+                            "failed to decode history batch into KV cache, n_ctx: {}",
+                            ctx.n_ctx()
+                        )
+                    })?;
+                    *n_past += batch.n_tokens();
+                    batch.clear();
+                }
+            }
+
+            *fields.chat_mode = true;
+            Ok(())
+        })
+    }
+}
 pub struct LlamaCppContext {
     pub backend: Arc<LlamaBackend>,
     pub active_sessions: Arc<Mutex<HashMap<String, LlamaSession>>>,

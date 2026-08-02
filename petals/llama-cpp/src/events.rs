@@ -31,7 +31,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
     // --- Event: ask ---
     plugin.register_event("ask", |payload, ctx| {
         let active_sessions = ctx.active_sessions.clone();
-        let default_model_key = ctx.default_model_key.clone();
+        let default_model_key = ctx.current_model_name.clone();
 
         Box::pin(async move {
             if let Types::ChatMessage { role, message } = payload {
@@ -61,7 +61,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
     // --- Event: load_chat ---
     plugin.register_event("load_chat", |payload, ctx| {
         let active_sessions = ctx.active_sessions.clone();
-        let default_model_key = ctx.default_model_key.clone();
+        let default_model_key = ctx.current_model_name.clone();
 
         Box::pin(async move {
             if let Types::Custom(value) = payload {
@@ -113,7 +113,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
     plugin.register_event("load", |payload, ctx| {
         let backend = ctx.backend.clone();
         let active_sessions = ctx.active_sessions.clone();
-        let default_model_key = ctx.default_model_key.clone();
+        let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
             let (model_name, model_entry) = match payload {
@@ -122,7 +122,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                     {
                         (wrapper.name, wrapper.entry)
                     } else if let Ok(entry) = serde_json::from_value::<ModelEntry>(value) {
-                        let default_name = match &entry.meta {
+                        let current_name = match &entry.meta {
                             ModelMeta::LlamaCpp { path, .. } => PathBuf::from(path)
                                 .file_stem()
                                 .and_then(|s| s.to_str())
@@ -130,7 +130,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                                 .to_string(),
                             _ => "llama_model".to_string(),
                         };
-                        (default_name, entry)
+                        (current_name, entry)
                     } else {
                         return Ok(Types::ErrorMessage(
                             "Failed to deserialize ModelEntry from custom payload".to_string(),
@@ -153,11 +153,11 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 }
             };
 
-            let mut default_key = default_model_key
+            let mut current_name = current_model_name
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
-            if default_key.is_none() {
-                *default_key = Some(model_name.clone());
+            if current_name.is_none() {
+                *current_name = Some(model_name.clone());
             }
 
             let mut in_session_name = model_name.clone();
@@ -240,13 +240,13 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
     plugin.register_event("toggle_chat_mode", |_, ctx| {
         let active_sessions = ctx.active_sessions.clone();
-        let default_model_key = ctx.default_model_key.clone();
+        let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
             let mut sessions = active_sessions
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
-            let default_key_lock = default_model_key
+            let default_key_lock = current_model_name
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
 

@@ -231,5 +231,5 @@ impl LlamaSession {
 pub struct LlamaCppContext {
     pub backend: Arc<LlamaBackend>,
     pub active_sessions: Arc<Mutex<HashMap<String, LlamaSession>>>,
-    pub default_model_key: Arc<Mutex<Option<String>>>,
+    pub current_model_name: Arc<Mutex<Option<String>>>,
 }

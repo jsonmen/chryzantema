@@ -223,58 +223,18 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         })
     });
 
-    // --- Event: get_models ---
-    plugin.register_event("get_models", |_, ctx| {
+    // --- Event: get_sessions ---
+    plugin.register_event("get_sessions", |_, ctx| {
         let active_sessions = ctx.active_sessions.clone();
-        let default_model_key = ctx.default_model_key.clone();
 
         Box::pin(async move {
             let sessions = active_sessions
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
-            let default_key = default_model_key
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
 
-            if sessions.is_empty() {
-                return Ok(Types::ErrorMessage("No active models loaded".to_string()));
-            }
+            let keys: Vec<String> = sessions.keys().cloned().collect();
 
-            let formatted_entries: Vec<(String, String)> = sessions
-                .iter()
-                .map(|(k, v)| {
-                    let mut display_key = k.to_string();
-                    if Some(k) == default_key.as_ref() {
-                        display_key.push_str(" (default)");
-                    }
-                    (display_key, v.borrow_model_name().clone())
-                })
-                .collect();
-
-            let max_key_len = formatted_entries
-                .iter()
-                .map(|(k, _)| k.len())
-                .max()
-                .unwrap_or(0)
-                .max("In-session name".len());
-
-            let mut output = String::new();
-            output.push_str(&format!(
-                "{:width$} | {}\n",
-                "In-session name",
-                "Model name",
-                width = max_key_len
-            ));
-            output.push_str(&"-".repeat(max_key_len));
-            output.push_str("-+-");
-            output.push_str(&"-".repeat("Model name".len()));
-            output.push('\n');
-
-            for (k, v) in formatted_entries {
-                output.push_str(&format!("{:width$} | {}\n", k, v, width = max_key_len));
-            }
-
-            Ok(Types::Message(output))
+            Ok(Types::Custom(serde_json::to_value(keys)?))
         })
     });
 

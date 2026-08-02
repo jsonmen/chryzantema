@@ -2,7 +2,7 @@ use crate::session::{LlamaCppContext, LlamaSamplerSend, LlamaSession};
 use crate::types::{ModelEntry, ModelMeta};
 use chryzantema_petal::Petal;
 use chryzantema_types::Types;
-use llama_cpp_2::model::LlamaModel;
+use llama_cpp_2::model::{LlamaChatTemplate, LlamaModel};
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -164,6 +164,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             let model_params = params.get_model_params();
             let ctx_params = params.get_ctx_params();
             let sampler = LlamaSamplerSend(params.get_sampler());
+            let template = LlamaChatTemplate::new(&params.chat_template)?;
 
             let model =
                 LlamaModel::load_from_file(&backend, PathBuf::from(&path_str), &model_params)?;
@@ -174,6 +175,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 model_entry.system_prompt,
                 params,
                 sampler,
+                template,
                 backend,
                 ctx_params,
             );
@@ -273,6 +275,40 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             }
 
             Ok(Types::Message(output))
+        })
+    });
+
+    plugin.register_event("toggle_chat_mode", |_, ctx| {
+        let active_sessions = ctx.active_sessions.clone();
+        let default_model_key = ctx.default_model_key.clone();
+
+        Box::pin(async move {
+            let mut sessions = active_sessions
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+            let default_key_lock = default_model_key
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+
+            let target_model = default_key_lock
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("No default model loaded in session"))?;
+
+            // 2. Locate session and toggle state
+            if let Some(session) = sessions.get_mut(target_model) {
+                let new_state = session.toggle_chat_mode();
+                let status_msg = if new_state {
+                    format!("Chat mode enabled for model '{}'", target_model)
+                } else {
+                    format!("Chat mode disabled for model '{}'", target_model)
+                };
+                Ok(Types::Message(status_msg))
+            } else {
+                Ok(Types::ErrorMessage(format!(
+                    "No active session found for key '{}'",
+                    target_model
+                )))
+            }
         })
     });
 }

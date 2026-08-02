@@ -26,6 +26,7 @@ pub struct LlamaSession {
     pub system_prompt: String,
     pub params: LlamaParameters,
     pub active_sampler: LlamaSamplerSend,
+    pub template: LlamaChatTemplate,
     pub history: Vec<LlamaChatMessage>,
     pub chat_mode: bool,
     pub n_past: i32,
@@ -42,6 +43,7 @@ impl LlamaSession {
         system_prompt: String,
         params: LlamaParameters,
         active_sampler: LlamaSamplerSend,
+        template: LlamaChatTemplate,
         backend: Arc<LlamaBackend>,
         ctx_params: LlamaContextParams,
     ) -> Self {
@@ -51,6 +53,7 @@ impl LlamaSession {
             system_prompt,
             params,
             active_sampler,
+            template,
             history: Vec::new(),
             chat_mode: false,
             n_past: 0,
@@ -72,6 +75,7 @@ impl LlamaSession {
             let ctx = &mut fields.active_context.0;
             let n_past = fields.n_past;
             let history = fields.history;
+            let template = fields.template;
             let system_prompt = fields.system_prompt;
             let params = fields.params;
             let chat_mode = *fields.chat_mode;
@@ -83,32 +87,33 @@ impl LlamaSession {
                 ctx.clear_kv_cache();
             }
 
-            let template = LlamaChatTemplate::new("chatml")?;
-            let is_history_empty = history.is_empty();
-
-            if is_history_empty {
+            // Always ensure system prompt is at index 0
+            if history.is_empty() && !system_prompt.is_empty() {
                 history.push(LlamaChatMessage::new(
                     "system".to_string(),
                     system_prompt.clone(),
                 )?);
             }
+
+            // Add user message to history
             history.push(LlamaChatMessage::new(role, message)?);
 
-            let prompt = if is_history_empty || !chat_mode {
-                model.apply_chat_template(&template, history, true)?
-            } else {
-                let last_prompt = &history[history.len() - 1..];
-                model.apply_chat_template(&template, last_prompt, true)?
-            };
+            let prompt = model.apply_chat_template(&template, history, true)?;
 
             let tokens = model
-                .str_to_token(&prompt, AddBos::Never)
+                .str_to_token(&prompt, AddBos::Always)
                 .with_context(|| "failed to tokenize prompt")?;
 
-            let mut batch = LlamaBatch::new(params.batch_size as usize, 1);
-            let last_index = tokens.len() - 1;
+            let new_tokens = if (*n_past as usize) < tokens.len() {
+                &tokens[*n_past as usize..]
+            } else {
+                &tokens[..]
+            };
 
-            for (i, &token) in tokens.iter().enumerate() {
+            let mut batch = LlamaBatch::new(params.batch_size as usize, 1);
+            let last_index = new_tokens.len() - 1;
+
+            for (i, &token) in new_tokens.iter().enumerate() {
                 sampler.accept(token);
                 batch.add(token, *n_past + i as i32, &[0], i == last_index)?;
             }
@@ -120,12 +125,13 @@ impl LlamaSession {
             let mut decoder = encoding_rs::UTF_8.new_decoder();
             let mut response_text = String::new();
             let n_ctx = ctx.n_ctx();
+            let eos_token = model.token_eos();
 
             while (*n_past).try_into().unwrap_or(0) < n_ctx {
                 let next_token = sampler.sample(ctx, batch.n_tokens() - 1);
                 sampler.accept(next_token);
 
-                if model.is_eog_token(next_token) {
+                if model.is_eog_token(next_token) || next_token == eos_token {
                     break;
                 }
                 let output_piece = model.token_to_piece(next_token, &mut decoder, true, None)?;
@@ -137,12 +143,10 @@ impl LlamaSession {
                 *n_past += 1;
             }
 
-            if chat_mode {
-                history.push(LlamaChatMessage::new(
-                    "assistant".to_string(),
-                    response_text.clone(),
-                )?);
-            }
+            history.push(LlamaChatMessage::new(
+                "assistant".to_string(),
+                response_text.clone(),
+            )?);
 
             Ok(response_text)
         })
@@ -156,6 +160,7 @@ impl LlamaSession {
             let ctx = &mut fields.active_context.0;
             let n_past = fields.n_past;
             let history = fields.history;
+            let template = fields.template;
             let params = fields.params;
 
             // 1. Reset existing context & state
@@ -174,11 +179,14 @@ impl LlamaSession {
             }
 
             // 3. Format and tokenize full history into LLM prompt
-            let template = LlamaChatTemplate::new("chatml")?;
             let full_prompt = model.apply_chat_template(&template, history, true)?;
-
+            let add_bos = if *n_past == 0 {
+                AddBos::Always
+            } else {
+                AddBos::Never
+            };
             let tokens = model
-                .str_to_token(&full_prompt, AddBos::Never)
+                .str_to_token(&full_prompt, add_bos)
                 .with_context(|| "failed to tokenize loaded chat history")?;
 
             if tokens.is_empty() {
@@ -211,6 +219,12 @@ impl LlamaSession {
 
             *fields.chat_mode = true;
             Ok(())
+        })
+    }
+    pub fn toggle_chat_mode(&mut self) -> bool {
+        self.with_chat_mode_mut(|c| {
+            *c = !*c;
+            *c
         })
     }
 }

@@ -55,6 +55,7 @@ pub struct LlamaParameters {
     pub seed: i32,
     pub ignore_eos: bool,
     pub grammar: String,
+    pub chat_template: String,
 
     // --- Local Hardware & Performance ---
     pub context_size: u32,
@@ -91,6 +92,7 @@ impl Default for LlamaParameters {
             seed: -1,
             ignore_eos: false,
             grammar: String::new(),
+            chat_template: String::from("chatml"),
             context_size: 2048,
             flash_attn: -1,
             main_gpu_index: 0,

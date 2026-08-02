@@ -19,7 +19,7 @@ pub fn bootstrap_llama_cpp() -> Petal<LlamaCppContext> {
     let context = LlamaCppContext {
         backend: Arc::new(LlamaBackend::init().expect("llama.cpp backend initialization failure")),
         active_sessions: Arc::new(Mutex::new(HashMap::new())),
-        default_model_key: Arc::new(Mutex::new(None)),
+        current_model_name: Arc::new(Mutex::new(None)),
     };
 
     let mut plugin = Petal::new("llama-cpp", context);

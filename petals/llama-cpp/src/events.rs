@@ -237,6 +237,40 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             Ok(Types::Custom(serde_json::to_value(keys)?))
         })
     });
+    // --- Event: load_session ---
+    plugin.register_event("load_session", |payload, ctx| {
+        let active_sessions = ctx.active_sessions.clone();
+        let current_model_name = ctx.current_model_name.clone();
+
+        Box::pin(async move {
+            if let Types::Message(session_name) = payload {
+                let sessions = active_sessions
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+
+                if sessions.contains_key(&session_name) {
+                    let mut current_name = current_model_name
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+                    *current_name = Some(session_name.clone());
+
+                    Ok(Types::Message(format!(
+                        "Switched active session to: {}",
+                        session_name
+                    )))
+                } else {
+                    Ok(Types::ErrorMessage(format!(
+                        "Session '{}' does not exist",
+                        session_name
+                    )))
+                }
+            } else {
+                Ok(Types::ErrorMessage(
+                    "Expected Types::Message containing session_name".to_string(),
+                ))
+            }
+        })
+    });
 
     plugin.register_event("toggle_chat_mode", |_, ctx| {
         let active_sessions = ctx.active_sessions.clone();

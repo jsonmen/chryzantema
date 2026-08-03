@@ -221,9 +221,9 @@ impl LlamaSession {
             Ok(())
         })
     }
-    pub fn toggle_chat_mode(&mut self) -> bool {
+    pub fn set_chat_mode(&mut self, enable: bool) -> bool {
         self.with_chat_mode_mut(|c| {
-            *c = !*c;
+            *c = enable;
             *c
         })
     }

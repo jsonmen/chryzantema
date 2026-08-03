@@ -272,11 +272,18 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         })
     });
 
-    plugin.register_event("toggle_chat_mode", |_, ctx| {
+    plugin.register_event("set_chat_mode", |payload, ctx| {
         let active_sessions = ctx.active_sessions.clone();
         let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
+            // Parse the target state from payload (e.g., Types::Message("true") or Types::Custom(bool))
+            let target_state = match payload {
+                Types::Message(msg) => msg.parse::<bool>().unwrap_or(true),
+                Types::Custom(val) => serde_json::from_value::<bool>(val).unwrap_or(true),
+                _ => true,
+            };
+
             let mut sessions = active_sessions
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
@@ -288,9 +295,8 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("No default model loaded in session"))?;
 
-            // 2. Locate session and toggle state
             if let Some(session) = sessions.get_mut(target_model) {
-                let new_state = session.toggle_chat_mode();
+                let new_state = session.set_chat_mode(target_state);
                 let status_msg = if new_state {
                     format!("Chat mode enabled for model '{}'", target_model)
                 } else {

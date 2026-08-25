@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 use tokio::io::{ReadHalf, WriteHalf, split};
 use tokio::net::UnixStream;
+use tracing_subscriber::{EnvFilter, fmt::format::FmtSpan};
 
 // Separate the command definition so we can reuse it inside the REPL
 fn build_cli() -> Command {
@@ -87,7 +88,6 @@ async fn handle_send(
 
     send_event(writer, &event).await?;
     let response_event = receive_event(reader).await?;
-
     match response_event.payload {
         Types::Trigger => println!("⚡ [Trigger] Received empty trigger from '{petal_name}'"),
         Types::Message(msg) => println!("Message: {msg}"),
@@ -183,6 +183,13 @@ async fn run_repl<P: AsRef<Path>>(socket_path: P) -> anyhow::Result<()> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .with_writer(std::io::stderr)
+        .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
+        .init();
     let matches = build_cli().get_matches();
     let config = Settings::default();
 
@@ -199,6 +206,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Some((_, _)) => unreachable!(),
         None => {
+            tracing::info!("Chryzantema server running...");
             let pm = initialize_system();
             run_server(config.socket_path, Arc::new(pm)).await?;
         }

@@ -455,6 +455,8 @@ dependencies = [
  "serde_json",
  "shell-words",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -516,6 +518,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

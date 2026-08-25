@@ -1,11 +1,13 @@
 use crate::types::LlamaParameters;
 use anyhow::Context;
 use llama_cpp_2::{
+    LogOptions,
     context::{LlamaContext, params::LlamaContextParams},
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
     model::{AddBos, LlamaChatMessage, LlamaChatTemplate, LlamaModel},
     sampling::LlamaSampler,
+    send_logs_to_tracing,
 };
 use ouroboros::self_referencing;
 use std::collections::HashMap;
@@ -47,6 +49,7 @@ impl LlamaSession {
         backend: Arc<LlamaBackend>,
         ctx_params: LlamaContextParams,
     ) -> Self {
+        send_logs_to_tracing(LogOptions::default().with_logs_enabled(false));
         LlamaSessionBuilder {
             model_name,
             active_model,

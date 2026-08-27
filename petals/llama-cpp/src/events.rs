@@ -152,14 +152,6 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                     ));
                 }
             };
-
-            let mut current_name = current_model_name
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
-            if current_name.is_none() {
-                *current_name = Some(model_name.clone());
-            }
-
             let mut in_session_name = model_name.clone();
             let model_params = params.get_model_params();
             let ctx_params = params.get_ctx_params();
@@ -191,6 +183,14 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             }
 
             sessions.insert(in_session_name.clone(), session);
+            let mut current_name = current_model_name
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+            *current_name = Some(in_session_name.clone());
+
+            tracing::info!("model name is {:?}", current_name);
+
+            tracing::info!("sessions: {:?}", sessions.keys());
             Ok(Types::Message(format!(
                 "Successfully loaded model session: {}",
                 in_session_name
@@ -239,30 +239,37 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
     });
     // --- Event: load_session ---
     plugin.register_event("load_session", |payload, ctx| {
+        // 1. Clone the Arc fields outside the async block while `ctx` is alive
         let active_sessions = ctx.active_sessions.clone();
         let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
             if let Types::Message(session_name) = payload {
+                // 2. Lock active_sessions to verify existence
                 let sessions = active_sessions
                     .lock()
                     .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
 
-                if sessions.contains_key(&session_name) {
-                    let mut current_name = current_model_name
-                        .lock()
-                        .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
-                    *current_name = Some(session_name.clone());
+                if !sessions.contains_key(&session_name) {
+                    return Ok(Types::ErrorMessage(format!(
+                        "Session '{}' does not exist",
+                        session_name
+                    )));
+                }
 
+                // 3. Lock current_model_name and update state
+                let mut model_name = current_model_name
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+
+                if model_name.is_some() {
+                    *model_name = Some(session_name.clone());
                     Ok(Types::Message(format!(
                         "Switched active session to: {}",
                         session_name
                     )))
                 } else {
-                    Ok(Types::ErrorMessage(format!(
-                        "Session '{}' does not exist",
-                        session_name
-                    )))
+                    Ok(Types::ErrorMessage("No session created".to_string()))
                 }
             } else {
                 Ok(Types::ErrorMessage(

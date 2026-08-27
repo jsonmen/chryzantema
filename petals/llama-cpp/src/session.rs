@@ -236,3 +236,33 @@ pub struct LlamaCppContext {
     pub active_sessions: Arc<Mutex<HashMap<String, LlamaSession>>>,
     pub current_model_name: Arc<Mutex<Option<String>>>,
 }
+
+impl LlamaCppContext {
+    pub fn load_session(&self, session_name: String) -> anyhow::Result<()> {
+        // 1. Lock active_sessions to verify the session exists in the HashMap
+        let sessions = self
+            .active_sessions
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+
+        if !sessions.contains_key(&session_name) {
+            anyhow::bail!(
+                "Session '{}' does not exist in active sessions",
+                session_name
+            );
+        }
+
+        // 2. Lock current_model_name and update it if initialized
+        let mut model_name = self
+            .current_model_name
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+
+        if model_name.is_some() {
+            *model_name = Some(session_name);
+            Ok(())
+        } else {
+            anyhow::bail!("No session created")
+        }
+    }
+}

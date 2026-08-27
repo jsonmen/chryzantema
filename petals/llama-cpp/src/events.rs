@@ -279,17 +279,16 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         })
     });
 
-    plugin.register_event("set_chat_mode", |payload, ctx| {
+    plugin.register_event("enable_chat_mode", |payload, ctx| {
         let active_sessions = ctx.active_sessions.clone();
         let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
-            // Parse the target state from payload (e.g., Types::Message("true") or Types::Custom(bool))
-            let target_state = match payload {
-                Types::Message(msg) => msg.parse::<bool>().unwrap_or(true),
-                Types::Custom(val) => serde_json::from_value::<bool>(val).unwrap_or(true),
-                _ => true,
-            };
+            if !matches!(payload, Types::Trigger) {
+                return Ok(Types::ErrorMessage(
+                    "Invalid payload type. Expected Types::Trigger".into(),
+                ));
+            }
 
             let mut sessions = active_sessions
                 .lock()
@@ -303,13 +302,48 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 .ok_or_else(|| anyhow::anyhow!("No default model loaded in session"))?;
 
             if let Some(session) = sessions.get_mut(target_model) {
-                let new_state = session.set_chat_mode(target_state);
-                let status_msg = if new_state {
-                    format!("Chat mode enabled for model '{}'", target_model)
-                } else {
-                    format!("Chat mode disabled for model '{}'", target_model)
-                };
-                Ok(Types::Message(status_msg))
+                session.set_chat_mode(true);
+                Ok(Types::Message(format!(
+                    "Chat mode enabled for model '{}'",
+                    target_model
+                )))
+            } else {
+                Ok(Types::ErrorMessage(format!(
+                    "No active session found for key '{}'",
+                    target_model
+                )))
+            }
+        })
+    });
+
+    plugin.register_event("disable_chat_mode", |payload, ctx| {
+        let active_sessions = ctx.active_sessions.clone();
+        let current_model_name = ctx.current_model_name.clone();
+
+        Box::pin(async move {
+            if !matches!(payload, Types::Trigger) {
+                return Ok(Types::ErrorMessage(
+                    "Invalid payload type. Expected Types::Trigger".into(),
+                ));
+            }
+
+            let mut sessions = active_sessions
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+            let default_key_lock = current_model_name
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+
+            let target_model = default_key_lock
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("No default model loaded in session"))?;
+
+            if let Some(session) = sessions.get_mut(target_model) {
+                session.set_chat_mode(false);
+                Ok(Types::Message(format!(
+                    "Chat mode disabled for model '{}'",
+                    target_model
+                )))
             } else {
                 Ok(Types::ErrorMessage(format!(
                     "No active session found for key '{}'",

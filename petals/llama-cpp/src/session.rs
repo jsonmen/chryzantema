@@ -166,30 +166,32 @@ impl LlamaSession {
             let template = fields.template;
             let params = fields.params;
 
-            // 1. Reset existing context & state
+            // 1. Clear state and KV cache
             history.clear();
             *n_past = 0;
             ctx.clear_kv_cache();
 
-            // 2. Build Rust-side history vector
-            history.push(LlamaChatMessage::new(
-                "system".to_string(),
-                fields.system_prompt.clone(),
-            )?);
+            // 2. Re-populate history struct
+            if !fields.system_prompt.is_empty() {
+                history.push(LlamaChatMessage::new(
+                    "system".to_string(),
+                    fields.system_prompt.clone(),
+                )?);
+            }
 
             for (role, msg) in messages {
                 history.push(LlamaChatMessage::new(role, msg)?);
             }
 
-            // 3. Format and tokenize full history into LLM prompt
-            let full_prompt = model.apply_chat_template(&template, history, true)?;
-            let add_bos = if *n_past == 0 {
-                AddBos::Always
-            } else {
-                AddBos::Never
-            };
+            if history.is_empty() {
+                *fields.chat_mode = true;
+                return Ok(());
+            }
+
+            let full_prompt = model.apply_chat_template(&template, history, false)?;
+
             let tokens = model
-                .str_to_token(&full_prompt, add_bos)
+                .str_to_token(&full_prompt, AddBos::Always)
                 .with_context(|| "failed to tokenize loaded chat history")?;
 
             if tokens.is_empty() {
@@ -197,17 +199,15 @@ impl LlamaSession {
                 return Ok(());
             }
 
-            // 4. Decode history tokens into KV cache in batch chunks
+            // 4. Decode tokens into KV cache
             let batch_size = params.batch_size as usize;
             let mut batch = LlamaBatch::new(batch_size, 1);
             let last_token_idx = tokens.len() - 1;
 
             for (i, &token) in tokens.iter().enumerate() {
                 sampler.accept(token);
-                // logits set to true only for the very last token
                 batch.add(token, *n_past + i as i32, &[0], i == last_token_idx)?;
 
-                // Decode whenever batch fills up or on the final token
                 if batch.n_tokens() as usize == batch_size || i == last_token_idx {
                     ctx.decode(&mut batch).with_context(|| {
                         format!(

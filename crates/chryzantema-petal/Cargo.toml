@@ -1,12 +1,15 @@
 [package]
 name = "chryzantema-petal"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-chryzantema-types = {path = "../chryzantema-types"}
-chryzantema-proto = {path = "../chryzantema-proto"}
-chryzantema-traits = {path = "../chryzantema-traits"}
+# Internal workspace dependencies
+chryzantema-types.workspace = true
+chryzantema-proto.workspace = true
+chryzantema-traits.workspace = true
+
+# External third-party dependencies
 anyhow = "1.0.104"
 async-trait = "0.1.91"
 linkme = "0.3.37"

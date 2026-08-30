@@ -1,16 +1,19 @@
 [package]
 name = "chryzantema-pm"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-chryzantema-sdk = {path = "../chryzantema-sdk"}
-chryzantema-traits = {path = "../chryzantema-traits"}
-chryzantema-types = {path = "../chryzantema-types"}
-chryzantema-config = {path = "../chryzantema-config"}
-chryzantema-proto = {path = "../chryzantema-proto"}
-chryzantema-petal = {path = "../chryzantema-petal"}
+# Internal workspace dependencies
+chryzantema-sdk.workspace = true
+chryzantema-traits.workspace = true
+chryzantema-types.workspace = true
+chryzantema-config.workspace = true
+chryzantema-proto.workspace = true
+chryzantema-petal.workspace = true
+chryzantema-wasm-petal.workspace = true
+
+# External third-party dependencies
 tokio = { version = "1.49.0", features = ["full"] }
 clap = "4.5.58"
 anyhow = "1.0.102"
-chryzantema-wasm-petal = { version = "0.1.0", path = "../chryzantema-wasm-petal" }

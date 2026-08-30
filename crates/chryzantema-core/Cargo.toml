@@ -1,12 +1,15 @@
 [package]
 name = "chryzantema-core"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
+# Internal workspace dependencies (inherited from root Cargo.toml)
+chryzantema-sdk.workspace = true
+chryzantema-proto.workspace = true
+chryzantema-pm.workspace = true
+
+# External third-party dependencies
 tokio = { version = "1.49.0", features = ["full", "net"] }
-chryzantema-sdk = {path = "../chryzantema-sdk"}
-chryzantema-proto = {path = "../chryzantema-proto"}
-chryzantema-pm = {path = "../chryzantema-pm"}
 anyhow = "1.0.101"
 serde_json = "1.0.149"

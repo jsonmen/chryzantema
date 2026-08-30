@@ -1,9 +1,16 @@
 [package]
 name = "chryzantema-sdk"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
+# Internal workspace dependencies
+chryzantema-config.workspace = true
+chryzantema-types.workspace = true
+chryzantema-proto.workspace = true
+chryzantema-traits.workspace = true
+
+# External third-party dependencies
 anyhow = "1.0.101"
 async-trait = "0.1.89"
 clap = "4.5.58"
@@ -12,10 +19,6 @@ linkme = "0.3.36"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 tokio = { version = "1.49.0", features = ["full"] }
-chryzantema-config = { path = "../../crates/chryzantema-config" }
-chryzantema-types = {path = "../chryzantema-types"}
-chryzantema-proto = {path = "../chryzantema-proto"}
-chryzantema-traits = {path = "../chryzantema-traits"}
-reqwest = {version = "0.13.4", features = ["stream"]}
+reqwest = { version = "0.13.4", features = ["stream"] }
 extism = "1.30.0"
 futures-util = "0.3.33"

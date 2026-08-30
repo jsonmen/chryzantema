@@ -67,8 +67,15 @@
                 lockFile = ./Cargo.lock;
               };
 
-              # Select specific binary build
-              buildAndCheckSubdir = pname;
+              # Limit both build and test steps strictly to this target binary
+              cargoBuildFlags = [
+                "-p"
+                pname
+              ];
+              cargoTestFlags = [
+                "-p"
+                pname
+              ];
 
               nativeBuildInputs = [
                 pkgs.pkg-config

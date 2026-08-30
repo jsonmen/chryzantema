@@ -22,8 +22,6 @@ struct ChatMsgPayload {
 #[derive(Deserialize)]
 struct ChatMetaPayload {
     title: String,
-    creation_date: String,
-    last_message_date: String,
     messages: Vec<ChatMsgPayload>,
 }
 

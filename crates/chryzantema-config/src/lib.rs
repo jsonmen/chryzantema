@@ -45,7 +45,7 @@ pub fn get_cache_dir() -> anyhow::Result<PathBuf> {
     })?;
     let cache_dir = dirs.cache_dir();
     if !cache_dir.exists() {
-        fs::create_dir_all(&cache_dir)?;
+        fs::create_dir_all(cache_dir)?;
         println!("Created data directory at: {:?}", cache_dir);
     }
     Ok(cache_dir.to_path_buf())

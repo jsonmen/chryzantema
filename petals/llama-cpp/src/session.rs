@@ -1,3 +1,4 @@
+#![allow(clippy::too_many_arguments)]
 use crate::types::LlamaParameters;
 use anyhow::Context;
 use llama_cpp_2::{
@@ -101,7 +102,7 @@ impl LlamaSession {
             // Add user message to history
             history.push(LlamaChatMessage::new(role, message)?);
 
-            let prompt = model.apply_chat_template(&template, history, true)?;
+            let prompt = model.apply_chat_template(template, history, true)?;
 
             let tokens = model
                 .str_to_token(&prompt, AddBos::Always)
@@ -188,7 +189,7 @@ impl LlamaSession {
                 return Ok(());
             }
 
-            let full_prompt = model.apply_chat_template(&template, history, false)?;
+            let full_prompt = model.apply_chat_template(template, history, false)?;
 
             let tokens = model
                 .str_to_token(&full_prompt, AddBos::Always)

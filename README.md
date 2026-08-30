@@ -4,7 +4,7 @@
 
 **Chryzantema** is an ecosystem built around a central Unix-socket server, a Petal Manager, and an IPC event protocol. By design, the core runtime is completely model-agnostic—capabilities are attached via background workers (**Petals**), ranging from high-performance native Rust execution (like local GGUF inferencing) to sandboxed Wasm micro-utilities.
 
-![Showcase image](assets/showcase.png)
+![Showcase image](assets/showcase.gif)
 
 ---
 

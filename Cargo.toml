@@ -7,8 +7,7 @@ panic = 'unwind'
 [workspace]
 members = ["blossoms/chz", "crates/chryzantema", "crates/chryzantema-config",
     "crates/chryzantema-core", "crates/chryzantema-petal", 
-    "crates/chryzantema-pm", "crates/chryzantema-proto",
-    "crates/chryzantema-sdk", "crates/chryzantema-traits",
+    "crates/chryzantema-pm", "crates/chryzantema-proto", "crates/chryzantema-traits",
     "crates/chryzantema-types", "crates/chryzantema-wasm-petal", 
     "petals/*",
 ]
@@ -22,7 +21,6 @@ chryzantema-core = { path = "crates/chryzantema-core", version = "0.1.0" }
 chryzantema-petal = { path = "crates/chryzantema-petal", version = "0.1.0" }
 chryzantema-pm = { path = "crates/chryzantema-pm", version = "0.1.0" }
 chryzantema-proto = { path = "crates/chryzantema-proto", version = "0.1.0" }
-chryzantema-sdk = { path = "crates/chryzantema-sdk", version = "0.1.0" }
 chryzantema-traits = { path = "crates/chryzantema-traits", version = "0.1.0" }
 chryzantema-types = { path = "crates/chryzantema-types", version = "0.1.0" }
 chryzantema-wasm-petal = { path = "crates/chryzantema-wasm-petal", version = "0.1.0" }

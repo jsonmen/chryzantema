@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 # Internal workspace dependencies
-chryzantema-sdk.workspace = true
 chryzantema-traits.workspace = true
 chryzantema-types.workspace = true
 chryzantema-config.workspace = true

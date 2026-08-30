@@ -9,7 +9,6 @@ chryzantema-core.workspace = true
 chryzantema-config.workspace = true
 chryzantema-pm.workspace = true
 chryzantema-proto.workspace = true
-chryzantema-sdk.workspace = true
 chryzantema-types.workspace = true
 
 # Third-party crates

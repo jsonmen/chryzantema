@@ -6,6 +6,7 @@ use serde_json::Value;
 #[encoding(Json)]
 pub enum Types {
     Trigger,
+    Success,
     Message(String),
     ErrorMessage(String),
     ChatMessage { role: String, message: String },

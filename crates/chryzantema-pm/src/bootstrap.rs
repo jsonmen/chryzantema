@@ -6,16 +6,16 @@ use chryzantema_wasm_petal::WasmPetal;
 
 /// Initializes the backend system.
 /// Automatically discovers and registers all petals using the compile-time linker slice.
-pub fn initialize_system() -> PetalManager {
+pub async fn initialize_system() -> PetalManager {
     initialize_environment().unwrap();
-    let mut pm = PetalManager::default();
+    let pm = PetalManager::default();
 
     for entry in PETAL_REGISTRY {
         // Instantiate the type-erased Box<dyn DynamicPetal>
         let petal = (entry.create_petal)();
 
         // Register it directly into the manager
-        pm.register_petal(petal);
+        pm.register_petal(petal).await;
     }
 
     let wasm_petals = fetch_wasm_petals(&pm.config.wasm_plugins_path).unwrap();
@@ -23,7 +23,7 @@ pub fn initialize_system() -> PetalManager {
         let petal = WasmPetal::new(&name, path).unwrap();
         let trait_object: Box<dyn DynamicPetal> = Box::new(petal);
         // Register it directly into the manager
-        pm.register_petal(trait_object);
+        pm.register_petal(trait_object).await;
     }
 
     pm

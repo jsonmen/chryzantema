@@ -49,7 +49,6 @@
         cuda_cudart_stubs = pkgs.lib.getOutput "stubs" cuda_cudart;
         libcublas_static = pkgs.lib.getOutput "static" libcublas;
 
-        # FIX 1: Use GCC 13 to avoid nvcc incompatibilities with GCC 14 headers
         rustStdenv = pkgs.gcc13Stdenv;
 
         commonEnv = {
@@ -61,19 +60,31 @@
           ];
           RUSTFLAGS = "-L ${cuda_cudart}/lib -L ${cuda_cudart_static}/lib -L ${libcublas}/lib -L ${libcublas_static}/lib -L ${cuda_cudart_stubs}/lib/stubs";
 
-          # FIX 2: Limit parallelism to prevent OOM (ptxas signal 11) during CUDA compilation
           CMAKE_BUILD_PARALLEL_LEVEL = "1";
           MAX_JOBS = "1";
         };
+        getVersion =
+          tomlPath:
+          let
+            cargoToml = builtins.fromTOML (builtins.readFile (toString tomlPath));
+          in
+          cargoToml.package.version or cargoToml.workspace.package.version or "0.0.0-dev";
 
         mkWorkspacePackage =
           pname:
+          let
+            # Adjust this path if your crates are in a subdirectory (e.g., ./crates/${pname}/Cargo.toml)
+            crateTomlPath = ./${pname}/Cargo.toml;
+
+            # Use the crate's version if it exists, otherwise fallback to the root workspace version
+            version =
+              if builtins.pathExists crateTomlPath then getVersion crateTomlPath else getVersion ./Cargo.toml;
+          in
           customRustPlatform.buildRustPackage (
             {
-              inherit pname;
-              version = "0.2.0";
+              inherit pname version; # Dynamically inherited!
               src = ./.;
-              stdenv = rustStdenv; # Apply GCC 13
+              stdenv = rustStdenv;
 
               cargoLock = {
                 lockFile = ./Cargo.lock;
@@ -104,6 +115,9 @@
             // commonEnv
           );
 
+        # Get root version for workspace-wide checks
+        rootVersion = getVersion ./Cargo.toml;
+
       in
       {
         packages = {
@@ -133,9 +147,9 @@
           clippy = customRustPlatform.buildRustPackage (
             {
               pname = "workspace-clippy";
-              version = "0.2.0";
+              version = rootVersion;
               src = ./.;
-              stdenv = rustStdenv; # Apply GCC 13
+              stdenv = rustStdenv;
               cargoLock = {
                 lockFile = ./Cargo.lock;
               };

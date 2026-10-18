@@ -31,3 +31,28 @@ pub fn get_random_quote(_json_input: Json<Types>) -> FnResult<Json<Types>> {
         )))
     }
 }
+
+#[plugin_fn]
+pub fn metadata() -> FnResult<Vec<u8>> {
+    // Tool definitions that match the real payloads used by this plugin
+    let tools = serde_json::json!([
+        {
+            "type": "function",
+            "function": {
+                "name": "get_random_quote",
+                "description": "Fetches a random Zen quote from the API and returns it as a formatted string.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                    "additionalProperties": false
+                }
+            }
+        }
+    ]);
+
+    // Safe because tools json is already defined and can't be changed
+    let bytes = serde_json::to_vec(&tools).unwrap();
+
+    Ok(bytes)
+}

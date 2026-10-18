@@ -1,5 +1,6 @@
 use crate::host_functions::{download_hf_model_cb, read_cache_file_cb, write_cache_file_cb};
 use async_trait::async_trait;
+use chryzantema_proto::PetalMetadata;
 use chryzantema_traits::DynamicPetal;
 use chryzantema_types::Types;
 use extism::{Function, Manifest, Plugin, UserData, Val, ValType, Wasm};
@@ -8,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 pub struct WasmPetal {
     name: String,
-    plugin: Arc<Mutex<Plugin>>,
+    petal: Arc<Mutex<Plugin>>,
 }
 
 impl WasmPetal {
@@ -20,7 +21,6 @@ impl WasmPetal {
             UserData::new(()),
             download_hf_model_cb,
         );
-
         let read_cache_file = Function::new(
             "read_cache_file",
             vec![ValType::I64],
@@ -28,7 +28,6 @@ impl WasmPetal {
             UserData::new(()),
             read_cache_file_cb,
         );
-
         let write_cache_file = Function::new(
             "write_cache_file",
             vec![ValType::I64, ValType::I64],
@@ -36,7 +35,6 @@ impl WasmPetal {
             UserData::new(()),
             write_cache_file_cb,
         );
-
         let host_http_get = Function::new(
             "host_http_get",
             vec![],
@@ -48,7 +46,6 @@ impl WasmPetal {
                     let res = reqwest::get("https://zenquotes.io/api/random").await?;
                     res.text().await
                 });
-
                 match fetch_result {
                     Ok(text) => {
                         let memory_handle = current_plugin.memory_new(text)?;
@@ -64,7 +61,6 @@ impl WasmPetal {
 
         let mut manifest = Manifest::new([Wasm::file(wasm_path)]);
         manifest.config.insert("name".to_string(), name.to_string());
-
         let plugin = Plugin::new(
             manifest,
             [
@@ -75,10 +71,9 @@ impl WasmPetal {
             ],
             false,
         )?;
-
         Ok(Self {
             name: name.to_string(),
-            plugin: Arc::new(Mutex::new(plugin)),
+            petal: Arc::new(Mutex::new(plugin)),
         })
     }
 }
@@ -91,8 +86,7 @@ impl DynamicPetal for WasmPetal {
 
     async fn dispatch_event(&self, event_name: &str, payload: Types) -> anyhow::Result<Types> {
         let json_payload = serde_json::to_vec(&payload)?;
-
-        let plugin_clone = Arc::clone(&self.plugin);
+        let plugin_clone = Arc::clone(&self.petal);
         let event_string = event_name.to_string();
 
         let output_bytes = tokio::task::spawn_blocking(move || {
@@ -103,5 +97,18 @@ impl DynamicPetal for WasmPetal {
 
         let result: Types = serde_json::from_slice(&output_bytes)?;
         Ok(result)
+    }
+
+    async fn metadata(&self) -> PetalMetadata {
+        let plugin_clone = Arc::clone(&self.petal);
+        let metadata_bytes = tokio::task::spawn_blocking(move || {
+            let mut plugin = plugin_clone.lock().unwrap();
+            plugin.call::<&[u8], Vec<u8>>("metadata", &[])
+        })
+        .await
+        .unwrap()
+        .unwrap();
+
+        serde_json::from_slice(&metadata_bytes).expect("Failed to parse metadata")
     }
 }

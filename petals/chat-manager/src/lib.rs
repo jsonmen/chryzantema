@@ -194,3 +194,120 @@ pub fn list_chats(Json(_payload): Json<Types>) -> FnResult<Json<Types>> {
         ))),
     }
 }
+
+#[plugin_fn]
+pub fn metadata() -> FnResult<Vec<u8>> {
+    // Tool definitions that match the real payloads used by this plugin
+    let tools = serde_json::json!([
+        {
+            "type": "function",
+            "function": {
+                "name": "create_chat",
+                "description": "Create or update a chat entry with the given ID and metadata.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "chat_id": {
+                            "type": "string",
+                            "description": "Unique identifier of the chat"
+                        },
+                        "meta": {
+                            "type": "object",
+                            "description": "Chat metadata",
+                            "properties": {
+                                "title": {
+                                    "type": "string",
+                                    "description": "Title of the chat"
+                                },
+                                "creation_date": {
+                                    "type": "string",
+                                    "description": "ISO-8601 creation timestamp"
+                                },
+                                "last_message_date": {
+                                    "type": "string",
+                                    "description": "ISO-8601 timestamp of the last message"
+                                },
+                                "messages": {
+                                    "type": "array",
+                                    "description": "List of messages in the chat",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "role": {
+                                                "type": "string",
+                                                "description": "Role of the speaker (e.g. user, assistant)"
+                                            },
+                                            "message": {
+                                                "type": "string",
+                                                "description": "Content of the message"
+                                            }
+                                        },
+                                        "required": ["role", "message"],
+                                        "additionalProperties": false
+                                    }
+                                }
+                            },
+                            "required": ["title", "creation_date", "last_message_date", "messages"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "required": ["chat_id", "meta"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "remove_chat",
+                "description": "Remove a chat by its ID.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "chat_id": {
+                            "type": "string",
+                            "description": "ID of the chat to remove"
+                        }
+                    },
+                    "required": ["chat_id"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_chat",
+                "description": "Retrieve the full metadata of a chat by its ID.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "chat_id": {
+                            "type": "string",
+                            "description": "ID of the chat to retrieve"
+                        }
+                    },
+                    "required": ["chat_id"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_chats",
+                "description": "List all available chats (returns chat_id + title for each).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                    "additionalProperties": false
+                }
+            }
+        }
+    ]);
+    // Safe because tools json is already defined and can't be changed
+    let bytes = serde_json::to_vec(&tools).unwrap();
+
+    Ok(bytes)
+}

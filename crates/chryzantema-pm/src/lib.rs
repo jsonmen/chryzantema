@@ -3,6 +3,7 @@ mod utils;
 pub use bootstrap::{initialize_cli, initialize_system};
 use chryzantema_config::Settings;
 use chryzantema_proto::Event;
+use chryzantema_proto::PetalMetadata;
 use chryzantema_traits::{DynamicPetal, PetalCli};
 use chryzantema_types::Types;
 use chryzantema_wasm_petal::WasmPetal;
@@ -20,6 +21,7 @@ pub struct PetalManager {
     pub config: Settings,
     // Channels used to send events to each petal's background worker
     pub petal_senders: Arc<DashMap<String, mpsc::Sender<(Event, oneshot::Sender<Types>)>>>,
+    pub petals_metadata: Arc<DashMap<String, PetalMetadata>>,
 }
 
 impl PetalManager {
@@ -39,9 +41,16 @@ impl PetalManager {
 
         self.petal_senders.insert("chryzantema-pm".to_string(), tx);
     }
+
     /// Registers a type-erased dynamic petal and spawns its dedicated asynchronous background task.
     pub async fn register_petal(&self, petal: Box<dyn DynamicPetal>) {
         let petal_name = petal.name().to_string();
+
+        // 1. Fetch metadata and store it in the DashMap
+        let metadata = petal.metadata().await;
+        self.petals_metadata.insert(petal_name.clone(), metadata);
+
+        // 2. Spawn background worker
         let worker_petal: Arc<dyn DynamicPetal> = Arc::from(petal);
         let (tx, mut rx) = mpsc::channel::<(Event, oneshot::Sender<Types>)>(32);
 
@@ -99,6 +108,7 @@ impl PetalManager {
             "terminate" => {
                 if let Types::Message(petal_name) = payload {
                     if self.petal_senders.remove(&petal_name).is_some() {
+                        self.petals_metadata.remove(&petal_name); // Also clean up metadata
                         Types::Success
                     } else {
                         Types::ErrorMessage(format!(
@@ -111,7 +121,6 @@ impl PetalManager {
                 }
             }
             "reload" => {
-                // User provides the path to the new/updated .wasm file
                 if let Types::Message(petal_path) = payload {
                     let path = Path::new(&petal_path);
                     if !path.is_file() {
@@ -128,18 +137,15 @@ impl PetalManager {
                         return Types::ErrorMessage(format!("Incorrect file type: {}", petal_path));
                     }
 
-                    // Derive the petal name from the filename (e.g., "my_plugin.wasm" -> "my_plugin")
                     let petal_name = path
                         .file_stem()
                         .and_then(|stem| stem.to_str())
                         .unwrap_or("InvalidFileName")
                         .to_string();
 
-                    // 1. Terminate the existing petal if it exists.
-                    // Removing it from DashMap drops the mpsc::Sender, instantly killing the old background task.
                     self.petal_senders.remove(&petal_name);
+                    self.petals_metadata.remove(&petal_name);
 
-                    // 2. Load and register the new petal from the provided path
                     if let Ok(petal) = WasmPetal::new(&petal_name, path) {
                         self.register_petal(Box::new(petal)).await;
                         Types::Success
@@ -161,6 +167,76 @@ impl PetalManager {
                     Types::Message("No petals currently loaded.".to_string())
                 } else {
                     Types::Message(format!("Active petals: {}", petals.join(", ")))
+                }
+            }
+            "metadata" => {
+                if let Types::Message(petal_name) = payload {
+                    if let Some(meta) = self.petals_metadata.get(&petal_name) {
+                        match serde_json::to_value(&*meta) {
+                            Ok(val) => Types::Custom(val),
+                            Err(e) => {
+                                Types::ErrorMessage(format!("Failed to serialize metadata: {}", e))
+                            }
+                        }
+                    } else {
+                        Types::ErrorMessage(format!("No metadata found for petal: {}", petal_name))
+                    }
+                } else {
+                    Types::ErrorMessage(String::from("Incorrect datatype received for metadata"))
+                }
+            }
+            "list_tools_full" => {
+                let mut all_tools: Vec<serde_json::Value> = Vec::new();
+
+                for entry in self.petals_metadata.iter() {
+                    let petal_name = entry.key();
+                    let metadata = entry.value();
+
+                    // Use the new helper to get properly prefixed ToolDefinitions
+                    for tool_def in metadata.get_all_tool_definitions(petal_name) {
+                        if let Ok(val) = serde_json::to_value(tool_def) {
+                            all_tools.push(val);
+                        }
+                    }
+                }
+
+                Types::Custom(serde_json::Value::Array(all_tools))
+            }
+            "get_tool" => {
+                if let Types::Message(tool_query) = payload {
+                    // Expecting format "petal_name::tool_name"
+                    let parts: Vec<&str> = tool_query.splitn(2, "::").collect();
+
+                    if parts.len() == 2 {
+                        let petal_name = parts[0];
+                        let tool_name = parts[1];
+
+                        if let Some(meta) = self.petals_metadata.get(petal_name) {
+                            if let Some(tool_info) = meta.events.get(tool_name) {
+                                match serde_json::to_value(tool_info) {
+                                    Ok(val) => Types::Custom(val),
+                                    Err(e) => Types::ErrorMessage(format!(
+                                        "Failed to serialize tool info: {}",
+                                        e
+                                    )),
+                                }
+                            } else {
+                                Types::ErrorMessage(format!(
+                                    "Tool '{}' not found in petal '{}'",
+                                    tool_name, petal_name
+                                ))
+                            }
+                        } else {
+                            Types::ErrorMessage(format!("Petal '{}' not found", petal_name))
+                        }
+                    } else {
+                        Types::ErrorMessage(
+                            "Invalid tool query format. Expected 'petal_name::tool_name'"
+                                .to_string(),
+                        )
+                    }
+                } else {
+                    Types::ErrorMessage(String::from("Incorrect datatype received for get_tool"))
                 }
             }
             _ => Types::ErrorMessage(format!("Unknown PetalManager event: {}", event_name)),

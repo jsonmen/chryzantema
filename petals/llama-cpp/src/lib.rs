@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod events;
+pub mod metadata;
 pub mod session;
 pub mod types;
 
@@ -10,6 +11,7 @@ use session::LlamaCppContext;
 use chryzantema_petal::{PETAL_REGISTRY, Petal, PetalEntry};
 use linkme::distributed_slice;
 use llama_cpp_2::llama_backend::LlamaBackend;
+
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -21,8 +23,9 @@ pub fn bootstrap_llama_cpp() -> Petal<LlamaCppContext> {
         active_sessions: Arc::new(Mutex::new(HashMap::new())),
         current_model_name: Arc::new(Mutex::new(None)),
     };
+    let metadata = metadata::metadata();
 
-    let mut plugin = Petal::new("llama-cpp", context);
+    let mut plugin = Petal::new("llama-cpp", metadata, context);
     register_events(&mut plugin);
 
     plugin

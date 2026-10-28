@@ -1,4 +1,6 @@
 use crate::session::{LlamaCppContext, LlamaSamplerSend, LlamaSession};
+
+use crate::tool_caller::ToolCaller;
 use crate::types::{ModelEntry, ModelMeta};
 use chryzantema_petal::Petal;
 use chryzantema_types::Types;
@@ -46,7 +48,24 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
                 if let Some(session) = sessions.get_mut(target_model) {
                     let result_text = session.ask(role, message)?;
-                    Ok(Types::Message(result_text))
+                    if let Some(tool_call) = LlamaSession::extract_tool_call(&result_text) {
+                        let tool_response_types = session.with_tool_caller_mut(|tool_caller| {
+                            tool_caller.call_tool(&tool_call)
+                        })?;
+                        let tool_response = match tool_response_types {
+                            chryzantema_types::Types::Message(msg) => msg,
+                            chryzantema_types::Types::ErrorMessage(err) => {
+                                format!("Error: {}", err)
+                            }
+                            chryzantema_types::Types::Custom(val) => val.to_string(),
+                            _ => "Tool executed successfully.".to_string(),
+                        };
+                        let final_answer =
+                            session.append_tool_result_and_generate(&tool_response)?;
+                        Ok(Types::Message(final_answer))
+                    } else {
+                        Ok(Types::Message(result_text))
+                    }
                 } else {
                     Ok(Types::ErrorMessage("No session loaded".to_string()))
                 }
@@ -150,6 +169,29 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                     ));
                 }
             };
+
+            // --- 1. Initialize ToolCaller asynchronously HERE ---
+            let mut tool_caller = match ToolCaller::new().await {
+                Ok(tc) => tc,
+                Err(e) => {
+                    return Ok(Types::ErrorMessage(format!(
+                        "Failed to initialize ToolCaller: {}",
+                        e
+                    )));
+                }
+            };
+            match tool_caller.init_tools().await {
+                Ok(_) => (),
+                Err(e) => {
+                    return Ok(Types::ErrorMessage(format!(
+                        "Failed to initialize ToolCaller: {}",
+                        e
+                    )));
+                }
+            };
+            let sp = tool_caller.build_system_prompt(Some(&model_entry.system_prompt));
+            tracing::info!("system prompt: {:?}", sp);
+
             let mut in_session_name = model_name.clone();
             let model_params = params.get_model_params();
             let ctx_params = params.get_ctx_params();
@@ -159,17 +201,20 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             let model =
                 LlamaModel::load_from_file(&backend, PathBuf::from(&path_str), &model_params)?;
 
+            // --- 2. Call SYNCHRONOUS new_session, passing the tool_caller ---
             let session = LlamaSession::new_session(
                 model_name.clone(),
                 model,
-                model_entry.system_prompt,
+                sp,
                 params,
                 sampler,
                 template,
                 backend,
                 ctx_params,
+                tool_caller, // <-- Passed in
             );
 
+            // --- 3. Insert into active_sessions ---
             let mut sessions = active_sessions
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
@@ -181,14 +226,15 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             }
 
             sessions.insert(in_session_name.clone(), session);
+
             let mut current_name = current_model_name
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
             *current_name = Some(in_session_name.clone());
 
             tracing::info!("model name is {:?}", current_name);
-
             tracing::info!("sessions: {:?}", sessions.keys());
+
             Ok(Types::Message(format!(
                 "Successfully loaded model session: {}",
                 in_session_name

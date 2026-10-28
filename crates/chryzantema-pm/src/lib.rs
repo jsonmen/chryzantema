@@ -95,11 +95,12 @@ impl PetalManager {
                         .unwrap_or("InvalidFileName")
                         .to_string();
 
-                    if let Ok(petal) = WasmPetal::new(&petal_name, path) {
-                        self.register_petal(Box::new(petal)).await;
-                        Types::Success
-                    } else {
-                        Types::ErrorMessage(String::from("Petal creation error"))
+                    match WasmPetal::new(&petal_name, path) {
+                        Ok(petal) => {
+                            self.register_petal(Box::new(petal)).await;
+                            Types::Success
+                        }
+                        Err(e) => Types::ErrorMessage(format!("Petal creation error: {}", e)),
                     }
                 } else {
                     Types::ErrorMessage(String::from("Incorrect datatype received"))

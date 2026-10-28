@@ -25,8 +25,8 @@ pub struct EventDescription {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PropertyDescription {
-    #[serde(rename = "type")]
-    pub type_: String, // "string" | "number" | "integer" | "boolean" | "array" | "object"
+    #[serde(rename = "type", default)]
+    pub type_: String,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -35,10 +35,10 @@ pub struct PropertyDescription {
     pub enum_values: Option<Vec<String>>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub items: Option<Box<PropertyDescription>>, // arrays
+    pub items: Option<Box<PropertyDescription>>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub properties: Option<HashMap<String, PropertyDescription>>, // nested objects
+    pub properties: Option<HashMap<String, PropertyDescription>>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required: Option<Vec<String>>,
@@ -48,6 +48,15 @@ pub struct PropertyDescription {
         skip_serializing_if = "Option::is_none"
     )]
     pub additional_properties: Option<bool>,
+
+    #[serde(rename = "oneOf", skip_serializing_if = "Option::is_none")]
+    pub one_of: Option<Vec<PropertyDescription>>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+
+    #[serde(rename = "const", skip_serializing_if = "Option::is_none")]
+    pub const_value: Option<serde_json::Value>,
 }
 
 // ────────────────────────────────────────────────

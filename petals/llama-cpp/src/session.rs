@@ -77,7 +77,7 @@ impl LlamaSession {
 
     /// Handles prompt tokenization, context decoding, and response sampling
     pub fn ask(&mut self, role: String, message: String) -> anyhow::Result<String> {
-        self.with_mut(|fields| -> anyhow::Result<String> {
+        self.with_mut(|mut fields| -> anyhow::Result<String> {
             let model = fields.active_model;
             let sampler = &mut fields.active_sampler.0;
             let ctx = &mut fields.active_context.0;
@@ -85,7 +85,7 @@ impl LlamaSession {
             let history = fields.history;
             let template = fields.template;
             let system_prompt = fields.system_prompt;
-            let params = fields.params;
+            let tool_caller = &mut fields.tool_caller;
             let chat_mode = *fields.chat_mode;
 
             if !chat_mode {
@@ -135,12 +135,58 @@ impl LlamaSession {
             let mut response_text = String::new();
             let n_ctx = ctx.n_ctx();
             let eos_token = model.token_eos();
-
+            let mut last_tool_call_position = 0;
             while (*n_past).try_into().unwrap_or(0) < n_ctx {
                 let next_token = sampler.sample(ctx, batch.n_tokens() - 1);
                 sampler.accept(next_token);
 
                 if model.is_eog_token(next_token) || next_token == eos_token {
+                    if let Some((tool_call, tool_call_position)) =
+                        LlamaSession::extract_tool_call(&response_text[last_tool_call_position..])
+                    {
+                        let tool_response_types = tool_caller.call_tool(&tool_call)?;
+                        let tool_response = match tool_response_types {
+                            chryzantema_types::Types::Message(msg) => msg,
+                            chryzantema_types::Types::ErrorMessage(err) => {
+                                format!("Error: {}", err)
+                            }
+                            chryzantema_types::Types::Custom(val) => val.to_string(),
+                            _ => "Tool executed successfully.".to_string(),
+                        };
+                        history.push(LlamaChatMessage::new(
+                            "tool".to_string(),
+                            tool_response.to_string(),
+                        )?);
+
+                        // 2. Apply template and tokenize
+                        let prompt = model.apply_chat_template(template, history, true)?;
+                        let tokens = model
+                            .str_to_token(&prompt, AddBos::Always)
+                            .with_context(|| "failed to tokenize prompt")?;
+                        let new_tokens = if (*n_past as usize) < tokens.len() {
+                            &tokens[*n_past as usize..]
+                        } else {
+                            &tokens[..]
+                        };
+
+                        if new_tokens.is_empty() {
+                            return Ok(String::new());
+                        }
+
+                        batch.clear();
+                        batch.add(next_token, *n_past, &[0], true)?;
+                        let last_index = new_tokens.len() - 1;
+                        for (i, &token) in new_tokens.iter().enumerate() {
+                            sampler.accept(token);
+                            batch.add(token, *n_past + 1 + i as i32, &[0], i == last_index)?;
+                        }
+                        ctx.decode(&mut batch)
+                            .with_context(|| format!("decode failed, n_ctx: {}", ctx.n_ctx()))?;
+                        *n_past += batch.n_tokens();
+
+                        last_tool_call_position += tool_call_position;
+                        continue;
+                    }
                     break;
                 }
                 let output_piece = model.token_to_piece(next_token, &mut decoder, true, None)?;
@@ -238,10 +284,10 @@ impl LlamaSession {
     }
 
     /// Extracts the raw <tool_call>...</tool_call> block from the model's output.
-    pub fn extract_tool_call(response: &str) -> Option<String> {
+    pub fn extract_tool_call(response: &str) -> Option<(String, usize)> {
         let start = response.find("<tool_call>")?;
         let end = response.find("</tool_call>")? + 11;
-        Some(response[start..end].to_string())
+        Some((response[start..end].to_string(), end))
     }
 
     /// Appends the tool's result to the chat history and generates the final reasoned response.

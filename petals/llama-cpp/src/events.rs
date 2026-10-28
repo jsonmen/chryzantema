@@ -48,24 +48,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
                 if let Some(session) = sessions.get_mut(target_model) {
                     let result_text = session.ask(role, message)?;
-                    if let Some(tool_call) = LlamaSession::extract_tool_call(&result_text) {
-                        let tool_response_types = session.with_tool_caller_mut(|tool_caller| {
-                            tool_caller.call_tool(&tool_call)
-                        })?;
-                        let tool_response = match tool_response_types {
-                            chryzantema_types::Types::Message(msg) => msg,
-                            chryzantema_types::Types::ErrorMessage(err) => {
-                                format!("Error: {}", err)
-                            }
-                            chryzantema_types::Types::Custom(val) => val.to_string(),
-                            _ => "Tool executed successfully.".to_string(),
-                        };
-                        let final_answer =
-                            session.append_tool_result_and_generate(&tool_response)?;
-                        Ok(Types::Message(final_answer))
-                    } else {
-                        Ok(Types::Message(result_text))
-                    }
+                    Ok(Types::Message(result_text))
                 } else {
                     Ok(Types::ErrorMessage("No session loaded".to_string()))
                 }

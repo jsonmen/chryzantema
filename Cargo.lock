@@ -2347,6 +2347,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernel-info"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
+ "chryzantema-types",
+ "extism-pdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lab"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2460,6 +2471,7 @@ version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-trait",
+ "chryzantema-config",
  "chryzantema-petal",
  "chryzantema-proto",
  "chryzantema-traits",
@@ -3871,6 +3883,17 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "search"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
+ "chryzantema-types",
+ "extism-pdk",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "security-framework"

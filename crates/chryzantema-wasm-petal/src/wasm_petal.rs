@@ -1,4 +1,6 @@
-use crate::host_functions::{download_hf_model_cb, read_cache_file_cb, write_cache_file_cb};
+use crate::host_functions::{
+    download_hf_model_cb, http_request_cb, read_cache_file_cb, write_cache_file_cb,
+};
 use async_trait::async_trait;
 use chryzantema_proto::PetalMetadata;
 use chryzantema_traits::DynamicPetal;
@@ -35,6 +37,13 @@ impl WasmPetal {
             UserData::new(()),
             write_cache_file_cb,
         );
+        let http_request = Function::new(
+            "http_request",
+            vec![ValType::I64],
+            vec![ValType::I64],
+            UserData::new(()),
+            http_request_cb,
+        );
         let host_http_get = Function::new(
             "host_http_get",
             vec![],
@@ -68,6 +77,7 @@ impl WasmPetal {
                 download_hf_model,
                 read_cache_file,
                 write_cache_file,
+                http_request,
             ],
             false,
         )?;

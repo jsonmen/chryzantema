@@ -1,4 +1,5 @@
 #![allow(clippy::too_many_arguments)]
+
 use crate::tool_caller::ToolCaller;
 use crate::types::LlamaParameters;
 use anyhow::Context;
@@ -35,6 +36,7 @@ pub struct LlamaSession {
     pub tool_caller: ToolCaller,
     pub chat_mode: bool,
     pub n_past: i32,
+
     #[borrows(active_model)]
     #[not_covariant]
     pub active_context: LlamaContextSend<'this>,
@@ -54,6 +56,7 @@ impl LlamaSession {
         tool_caller: ToolCaller,
     ) -> Self {
         send_logs_to_tracing(LogOptions::default().with_logs_enabled(false));
+
         LlamaSessionBuilder {
             model_name,
             active_model,
@@ -68,7 +71,7 @@ impl LlamaSession {
             active_context_builder: move |model_ref| {
                 let ctx = model_ref
                     .new_context(&backend, ctx_params)
-                    .expect("unable to create llama_context");
+                    .expect("Unable to create llama_context");
                 LlamaContextSend(ctx)
             },
         }
@@ -85,6 +88,7 @@ impl LlamaSession {
             let history = fields.history;
             let template = fields.template;
             let system_prompt = fields.system_prompt;
+            let params = fields.params;
             let tool_caller = &mut fields.tool_caller;
             let chat_mode = *fields.chat_mode;
 
@@ -101,34 +105,33 @@ impl LlamaSession {
                 )?);
             }
 
-            history.push(LlamaChatMessage::new(role, message)?);
+            let current_message = LlamaChatMessage::new(role, message)?;
+            history.push(current_message.clone());
 
-            let prompt = model.apply_chat_template(template, history, true)?;
+            let prompt = if *n_past == 0 {
+                model.apply_chat_template(template, history, true)?
+            } else {
+                model.apply_chat_template(template, &[current_message], true)?
+            };
 
             let tokens = model
                 .str_to_token(&prompt, AddBos::Always)
-                .with_context(|| "failed to tokenize prompt")?;
+                .context("Prompt Tokenization Error")?;
 
-            let new_tokens = if (*n_past as usize) < tokens.len() {
-                &tokens[*n_past as usize..]
-            } else {
-                &tokens[..]
-            };
-
-            if new_tokens.is_empty() {
+            if tokens.is_empty() {
                 return Ok(String::new());
             }
 
-            let mut batch = LlamaBatch::new(new_tokens.len(), 1);
-            let last_index = new_tokens.len() - 1;
+            let mut batch = LlamaBatch::new(params.batch_size as usize, 1);
+            let last_index = (tokens.len() - 1) as i32;
 
-            for (i, &token) in new_tokens.iter().enumerate() {
-                sampler.accept(token);
-                batch.add(token, *n_past + i as i32, &[0], i == last_index)?;
+            for (i, token) in (0_i32..).zip(tokens) {
+                batch
+                    .add(token, *n_past + i, &[0], i == last_index)
+                    .context("Failed to add token to batch")?;
             }
 
-            ctx.decode(&mut batch)
-                .with_context(|| format!("initial decode failed, n_ctx: {}", ctx.n_ctx()))?;
+            ctx.decode(&mut batch).context("Decoding Error")?;
             *n_past += batch.n_tokens();
 
             let mut decoder = encoding_rs::UTF_8.new_decoder();
@@ -136,16 +139,16 @@ impl LlamaSession {
             let n_ctx = ctx.n_ctx();
             let eos_token = model.token_eos();
             let mut last_tool_call_position = 0;
-            while (*n_past).try_into().unwrap_or(0) < n_ctx {
+
+            while *n_past < n_ctx as i32 {
                 let next_token = sampler.sample(ctx, batch.n_tokens() - 1);
                 sampler.accept(next_token);
 
                 if model.is_eog_token(next_token) || next_token == eos_token {
                     if let Some((tool_call, tool_call_position)) =
-                        LlamaSession::extract_tool_call(&response_text[last_tool_call_position..])
+                        Self::extract_tool_call(&response_text[last_tool_call_position..])
                     {
-                        let tool_response_types = tool_caller.call_tool(&tool_call)?;
-                        let tool_response = match tool_response_types {
+                        let tool_response = match tool_caller.call_tool(&tool_call)? {
                             chryzantema_types::Types::Message(msg) => msg,
                             chryzantema_types::Types::ErrorMessage(err) => {
                                 format!("Error: {}", err)
@@ -153,48 +156,50 @@ impl LlamaSession {
                             chryzantema_types::Types::Custom(val) => val.to_string(),
                             _ => "Tool executed successfully.".to_string(),
                         };
-                        history.push(LlamaChatMessage::new(
-                            "tool".to_string(),
-                            tool_response.to_string(),
-                        )?);
 
-                        // 2. Apply template and tokenize
-                        let prompt = model.apply_chat_template(template, history, true)?;
+                        history.push(LlamaChatMessage::new("tool".to_string(), tool_response)?);
+
+                        let prompt = model.apply_chat_template(
+                            template,
+                            &[history.last().unwrap().clone()],
+                            true,
+                        )?;
+
                         let tokens = model
                             .str_to_token(&prompt, AddBos::Always)
-                            .with_context(|| "failed to tokenize prompt")?;
-                        let new_tokens = if (*n_past as usize) < tokens.len() {
-                            &tokens[*n_past as usize..]
-                        } else {
-                            &tokens[..]
-                        };
+                            .context("Prompt Tokenization Error")?;
 
-                        if new_tokens.is_empty() {
-                            return Ok(String::new());
-                        }
+                        if !tokens.is_empty() {
+                            batch.clear();
+                            batch
+                                .add(next_token, *n_past, &[0], true)
+                                .context("Failed to add token to batch")?;
 
-                        batch.clear();
-                        batch.add(next_token, *n_past, &[0], true)?;
-                        let last_index = new_tokens.len() - 1;
-                        for (i, &token) in new_tokens.iter().enumerate() {
-                            sampler.accept(token);
-                            batch.add(token, *n_past + 1 + i as i32, &[0], i == last_index)?;
+                            let last_index = (tokens.len() - 1) as i32;
+                            for (i, token) in (0_i32..).zip(tokens) {
+                                batch
+                                    .add(token, *n_past + 1 + i, &[0], i == last_index)
+                                    .context("Failed to add token to batch")?;
+                            }
+
+                            ctx.decode(&mut batch).context("Decoding Error")?;
+                            *n_past += batch.n_tokens();
                         }
-                        ctx.decode(&mut batch)
-                            .with_context(|| format!("decode failed, n_ctx: {}", ctx.n_ctx()))?;
-                        *n_past += batch.n_tokens();
 
                         last_tool_call_position += tool_call_position;
                         continue;
                     }
                     break;
                 }
+
                 let output_piece = model.token_to_piece(next_token, &mut decoder, true, None)?;
                 response_text.push_str(&output_piece);
+
                 batch.clear();
-                batch.add(next_token, *n_past, &[0], true)?;
-                ctx.decode(&mut batch)
-                    .with_context(|| "failed to eval next token")?;
+                batch
+                    .add(next_token, *n_past, &[0], true)
+                    .context("Failed to add token to batch")?;
+                ctx.decode(&mut batch).context("Decoding Error")?;
                 *n_past += 1;
             }
 
@@ -217,17 +222,16 @@ impl LlamaSession {
             let history = fields.history;
             let template = fields.template;
             let params = fields.params;
+            let system_prompt = fields.system_prompt;
 
-            // 1. Clear state and KV cache
             history.clear();
             *n_past = 0;
             ctx.clear_kv_cache();
 
-            // 2. Re-populate history struct
-            if !fields.system_prompt.is_empty() {
+            if !system_prompt.is_empty() {
                 history.push(LlamaChatMessage::new(
                     "system".to_string(),
-                    fields.system_prompt.clone(),
+                    system_prompt.clone(),
                 )?);
             }
 
@@ -244,26 +248,27 @@ impl LlamaSession {
 
             let tokens = model
                 .str_to_token(&full_prompt, AddBos::Always)
-                .with_context(|| "failed to tokenize loaded chat history")?;
+                .context("Failed to tokenize loaded chat history")?;
 
             if tokens.is_empty() {
                 *fields.chat_mode = true;
                 return Ok(());
             }
 
-            // 4. Decode tokens into KV cache
             let batch_size = params.batch_size as usize;
             let mut batch = LlamaBatch::new(batch_size, 1);
             let last_token_idx = tokens.len() - 1;
 
             for (i, &token) in tokens.iter().enumerate() {
                 sampler.accept(token);
-                batch.add(token, *n_past + i as i32, &[0], i == last_token_idx)?;
+                batch
+                    .add(token, *n_past + i as i32, &[0], i == last_token_idx)
+                    .context("Failed to add token to batch")?;
 
                 if batch.n_tokens() as usize == batch_size || i == last_token_idx {
                     ctx.decode(&mut batch).with_context(|| {
                         format!(
-                            "failed to decode history batch into KV cache, n_ctx: {}",
+                            "Failed to decode history batch into KV cache, n_ctx: {}",
                             ctx.n_ctx()
                         )
                     })?;
@@ -276,6 +281,7 @@ impl LlamaSession {
             Ok(())
         })
     }
+
     pub fn set_chat_mode(&mut self, enable: bool) -> bool {
         self.with_chat_mode_mut(|c| {
             *c = enable;
@@ -283,13 +289,14 @@ impl LlamaSession {
         })
     }
 
-    /// Extracts the raw <tool_call>...</tool_call> block from the model's output.
+    /// Extracts the raw `<tool_call>...</tool_call>` block from the model's output.
     pub fn extract_tool_call(response: &str) -> Option<(String, usize)> {
         let start = response.find("<tool_call>")?;
         let end = response.find("</tool_call>")? + 11;
         Some((response[start..end].to_string(), end))
     }
 }
+
 pub struct LlamaCppContext {
     pub backend: Arc<LlamaBackend>,
     pub active_sessions: Arc<Mutex<HashMap<String, LlamaSession>>>,
@@ -298,7 +305,6 @@ pub struct LlamaCppContext {
 
 impl LlamaCppContext {
     pub fn load_session(&self, session_name: String) -> anyhow::Result<()> {
-        // 1. Lock active_sessions to verify the session exists in the HashMap
         let sessions = self
             .active_sessions
             .lock()
@@ -311,7 +317,6 @@ impl LlamaCppContext {
             );
         }
 
-        // 2. Lock current_model_name and update it if initialized
         let mut model_name = self
             .current_model_name
             .lock()

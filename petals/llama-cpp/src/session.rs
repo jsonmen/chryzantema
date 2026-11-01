@@ -1,8 +1,8 @@
 #![allow(clippy::too_many_arguments)]
 
-use crate::context_manager::{ChatMessage, ContextManager};
-use crate::types::LlamaParameters;
+use crate::ContextManager;
 use anyhow::Context;
+use chryzantema_proto::{ChatMessage, LlamaParameters};
 use llama_cpp_2::{
     LogOptions,
     context::{LlamaContext, params::LlamaContextParams},

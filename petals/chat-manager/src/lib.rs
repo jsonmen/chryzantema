@@ -1,5 +1,4 @@
-mod chat_meta;
-use chat_meta::ChatMeta;
+use chryzantema_proto::{ChatEntry, ChatMetadata};
 use chryzantema_types::Types;
 use extism_pdk::*;
 use serde::{Deserialize, Serialize};
@@ -12,11 +11,6 @@ extern "ExtismHost" {
 }
 
 #[derive(Serialize, Deserialize)]
-struct CreateChatPayload {
-    chat_id: String,
-    meta: ChatMeta,
-}
-#[derive(Serialize, Deserialize)]
 pub struct ChatListItem {
     pub chat_id: String,
     pub title: String,
@@ -28,13 +22,13 @@ const CHATS_FILE: &str = "chats.json";
 pub fn create_chat(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
     if let Types::Custom(value) = payload {
         // Parse payload into chat_id and meta
-        let chat_payload = match serde_json::from_value::<CreateChatPayload>(value) {
+        let chat_payload = match serde_json::from_value::<ChatEntry>(value) {
             Ok(p) => p,
             Err(_) => return Ok(Json(Types::ErrorMessage("Incorrect payload".to_string()))),
         };
 
         // 1. Read existing chats.json map or initialize a new BTreeMap
-        let mut current_chats: BTreeMap<String, ChatMeta> = unsafe {
+        let mut current_chats: BTreeMap<String, ChatMetadata> = unsafe {
             match read_cache_file(CHATS_FILE.to_string()) {
                 Ok(existing_content) => serde_json::from_str(&existing_content).unwrap_or_default(),
                 Err(_) => BTreeMap::new(),
@@ -77,7 +71,7 @@ pub fn remove_chat(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
     // 1. Extract target chat_id from message payload
     if let Types::Message(chat_id_to_remove) = payload {
         // 2. Read existing chats database from host cache
-        let mut current_chats: BTreeMap<String, ChatMeta> = unsafe {
+        let mut current_chats: BTreeMap<String, ChatMetadata> = unsafe {
             match read_cache_file(CHATS_FILE.to_string()) {
                 Ok(existing_content) => serde_json::from_str(&existing_content).unwrap_or_default(),
                 Err(_) => {
@@ -132,7 +126,7 @@ pub fn get_chat(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
     // 1. Extract requested chat_id from payload
     if let Types::Message(chat_id) = payload {
         // 2. Read chats database file from host cache
-        let current_chats: BTreeMap<String, ChatMeta> = unsafe {
+        let current_chats: BTreeMap<String, ChatMetadata> = unsafe {
             match read_cache_file(CHATS_FILE.to_string()) {
                 Ok(existing_content) => serde_json::from_str(&existing_content).unwrap_or_default(),
                 Err(_) => {
@@ -170,7 +164,7 @@ pub fn get_chat(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
 #[plugin_fn]
 pub fn list_chats(Json(_payload): Json<Types>) -> FnResult<Json<Types>> {
     // 1. Read chats database file from host cache
-    let current_chats: BTreeMap<String, ChatMeta> = unsafe {
+    let current_chats: BTreeMap<String, ChatMetadata> = unsafe {
         match read_cache_file(CHATS_FILE.to_string()) {
             Ok(existing_content) => serde_json::from_str(&existing_content).unwrap_or_default(),
             Err(_) => BTreeMap::new(), // If file doesn't exist yet, return an empty list

@@ -1,8 +1,7 @@
 #![recursion_limit = "256"]
-mod model_meta;
+use chryzantema_proto::{ModelMetadata, ModelParameters};
 use chryzantema_types::Types;
 use extism_pdk::*;
-use model_meta::ModelMeta;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -14,32 +13,26 @@ extern "ExtismHost" {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Payload {
-    model_name: String,
-    system_prompt: String,
-    meta: ModelMeta,
-}
-#[derive(Serialize, Deserialize)]
 struct ModelEntry {
     system_prompt: String,
-    meta: ModelMeta,
+    params: ModelParameters,
 }
 
 #[plugin_fn]
 pub fn add_model(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
     if let Types::Custom(value) = payload {
         // Parse raw payload
-        let mut model_payload = match serde_json::from_value::<Payload>(value) {
+        let mut model_payload = match serde_json::from_value::<ModelMetadata>(value) {
             Ok(p) => p,
             Err(_) => return Ok(Json(Types::ErrorMessage("Incorrect payload".to_string()))),
         };
 
         // 1. Convert Hugging Face meta to LlamaCpp by using the host's downloader
-        if let ModelMeta::HuggingFace {
+        if let ModelParameters::HuggingFace {
             repo_path,
             filename,
             params,
-        } = model_payload.meta
+        } = model_payload.params
         {
             unsafe {
                 match download_hf_model(repo_path, filename) {
@@ -51,7 +44,7 @@ pub fn add_model(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
                         }
 
                         // Transform to plain LlamaCpp metadata
-                        model_payload.meta = ModelMeta::LlamaCpp {
+                        model_payload.params = ModelParameters::LlamaCpp {
                             path: local_path,
                             params,
                         };
@@ -85,7 +78,7 @@ pub fn add_model(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
             model_payload.model_name,
             ModelEntry {
                 system_prompt: model_payload.system_prompt,
-                meta: model_payload.meta,
+                params: model_payload.params,
             },
         );
 

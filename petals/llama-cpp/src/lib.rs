@@ -3,9 +3,10 @@ pub mod context_manager;
 pub mod events;
 pub mod metadata;
 pub mod session;
-pub mod types;
+pub mod utils;
 
 use cli::LlamaCppCli;
+use context_manager::ContextManager;
 use events::register_events;
 use session::LlamaCppContext;
 

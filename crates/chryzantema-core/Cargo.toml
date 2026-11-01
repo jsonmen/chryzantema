@@ -5,7 +5,7 @@ edition.workspace = true
 
 [dependencies]
 # Internal workspace dependencies (inherited from root Cargo.toml)
-chryzantema-proto.workspace = true
+chryzantema-proto = {workspace = true, features = ["communication"]}
 chryzantema-pm.workspace = true
 
 # External third-party dependencies

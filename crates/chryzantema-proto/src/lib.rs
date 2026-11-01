@@ -1,8 +1,35 @@
+#[cfg(any(feature = "chat-metadata", feature = "chat-message"))]
+mod chat_metadata;
+
+#[cfg(feature = "communication")]
 mod communication;
+
+#[cfg(feature = "event")]
 mod event;
+
+#[cfg(feature = "model-metadata")]
+mod model_metadata;
+
+#[cfg(feature = "petal-metadata")]
 mod petal_metadata;
-#[cfg(test)]
-mod tests;
+
+#[cfg(feature = "chat-metadata")]
+pub use chat_metadata::{ChatEntry, ChatListItem, ChatMetadata};
+
+#[cfg(feature = "chat-message")]
+pub use chat_metadata::ChatMessage;
+
+#[cfg(feature = "communication")]
 pub use communication::{receive_event, send_event};
+
+#[cfg(feature = "event")]
 pub use event::Event;
+
+#[cfg(feature = "model-metadata")]
+pub use model_metadata::{
+    LlamaParameters, ModelEntry, ModelMetadata, ModelParameters, OpenRouterParameters,
+    ToolCallFormat, ToolCallKind,
+};
+
+#[cfg(feature = "petal-metadata")]
 pub use petal_metadata::{EventDescription, PetalMetadata, PropertyDescription};

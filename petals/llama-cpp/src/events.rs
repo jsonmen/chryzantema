@@ -1,19 +1,12 @@
-use crate::context_manager::{ChatMessage, ContextManager};
+use crate::ContextManager;
 use crate::session::{LlamaCppContext, LlamaSamplerSend, LlamaSession};
-
-use crate::types::{ModelEntry, ModelMeta};
+use crate::utils;
 use chryzantema_petal::Petal;
+use chryzantema_proto::{ChatMessage, ModelMetadata, ModelParameters};
 use chryzantema_types::Types;
 use llama_cpp_2::model::LlamaModel;
 use serde::Deserialize;
 use std::path::PathBuf;
-
-#[derive(Deserialize)]
-struct LoadedModelPayload {
-    pub name: String,
-    #[serde(flatten)]
-    pub entry: ModelEntry,
-}
 
 #[derive(Deserialize)]
 struct ChatMetaPayload {
@@ -104,21 +97,10 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
-            let (model_name, model_entry) = match payload {
+            let model_meta = match payload {
                 Types::Custom(value) => {
-                    if let Ok(wrapper) = serde_json::from_value::<LoadedModelPayload>(value.clone())
-                    {
-                        (wrapper.name, wrapper.entry)
-                    } else if let Ok(entry) = serde_json::from_value::<ModelEntry>(value) {
-                        let current_name = match &entry.meta {
-                            ModelMeta::LlamaCpp { path, .. } => PathBuf::from(path)
-                                .file_stem()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or("llama_model")
-                                .to_string(),
-                            _ => "llama_model".to_string(),
-                        };
-                        (current_name, entry)
+                    if let Ok(meta) = serde_json::from_value::<ModelMetadata>(value) {
+                        meta
                     } else {
                         return Ok(Types::ErrorMessage(
                             "Failed to deserialize ModelEntry from custom payload".to_string(),
@@ -132,8 +114,8 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 }
             };
 
-            let (path_str, params) = match model_entry.meta {
-                ModelMeta::LlamaCpp { path, params } => (path, params),
+            let (path_str, params) = match model_meta.params {
+                ModelParameters::LlamaCpp { path, params } => (path, params),
                 _ => {
                     return Ok(Types::ErrorMessage(
                         "llama-cpp petal only supports ModelMeta::LlamaCpp".to_string(),
@@ -143,7 +125,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
             // --- 1. Initialize ToolCaller asynchronously HERE ---
             let mut context_manager = match ContextManager::new(
-                model_entry.system_prompt,
+                model_meta.system_prompt,
                 params.chat_template.clone(),
                 params.tool_call.function_regex.clone(),
                 params.tool_call.parameter_regex.clone(),
@@ -167,17 +149,17 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                     )));
                 }
             };
-            let mut in_session_name = model_name.clone();
-            let model_params = params.get_model_params();
-            let ctx_params = params.get_ctx_params();
-            let sampler = LlamaSamplerSend(params.get_sampler());
+            let mut in_session_name = model_meta.model_name.clone();
+            let model_params = utils::get_model_params(&params);
+            let ctx_params = utils::get_ctx_params(&params);
+            let sampler = LlamaSamplerSend(utils::get_sampler(&params));
 
             let model =
                 LlamaModel::load_from_file(&backend, PathBuf::from(&path_str), &model_params)?;
 
             // --- 2. Call SYNCHRONOUS new_session, passing the tool_caller ---
             let session = LlamaSession::new_session(
-                model_name.clone(),
+                model_meta.model_name.clone(),
                 model,
                 params,
                 sampler,
@@ -193,7 +175,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
             let mut i = 1;
             while sessions.contains_key(&in_session_name) {
-                in_session_name = format!("{}--{}", &model_name, i);
+                in_session_name = format!("{}--{}", &model_meta.model_name, i);
                 i += 1;
             }
 

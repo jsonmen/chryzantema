@@ -1,19 +1,12 @@
 use minijinja::{Environment, context};
 use regex::Regex;
-use serde::Deserialize;
 use serde_json::Map;
 
 use chryzantema_config::Settings;
-use chryzantema_proto::{Event, receive_event, send_event};
+use chryzantema_proto::{ChatMessage, Event, receive_event, send_event};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::runtime::Handle;
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ChatMessage {
-    pub role: String,
-    pub message: String,
-}
 
 pub struct ContextManager<'a> {
     template_environment: Environment<'a>,

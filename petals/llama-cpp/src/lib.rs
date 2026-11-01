@@ -1,8 +1,8 @@
 pub mod cli;
+pub mod context_manager;
 pub mod events;
 pub mod metadata;
 pub mod session;
-pub mod tool_caller;
 pub mod types;
 
 use cli::LlamaCppCli;

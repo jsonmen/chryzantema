@@ -1,5 +1,5 @@
 use crate::*;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::HashMap;
 
 #[test]

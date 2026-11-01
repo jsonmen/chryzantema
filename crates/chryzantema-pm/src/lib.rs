@@ -3,14 +3,10 @@ mod utils;
 pub use bootstrap::{initialize_cli, initialize_system};
 use chryzantema_config::Settings;
 use chryzantema_proto::Event;
-use chryzantema_proto::PetalMetadata;
 use chryzantema_traits::{DynamicPetal, PetalCli};
 use chryzantema_types::Types;
-use chryzantema_wasm_petal::WasmPetal;
 use clap::Command;
-use dashmap::DashMap;
 use std::collections::HashMap;
-pub use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 pub(crate) use utils::fetch_wasm_petals;
@@ -20,42 +16,26 @@ pub(crate) use utils::fetch_wasm_petals;
 pub struct PetalManager {
     pub config: Settings,
     // Channels used to send events to each petal's background worker
-    pub petal_senders: Arc<DashMap<String, mpsc::Sender<(Event, oneshot::Sender<Types>)>>>,
-    pub petals_metadata: Arc<DashMap<String, PetalMetadata>>,
+    pub petal_senders: HashMap<String, mpsc::Sender<(Event, oneshot::Sender<Types>)>>,
 }
 
 impl PetalManager {
-    /// Registers PetalManager as a petal
-    pub async fn register_pm_petal(self: Arc<Self>) {
-        let (tx, mut rx) = mpsc::channel::<(Event, oneshot::Sender<Types>)>(32);
-        let pm_clone = Arc::clone(&self);
-
-        tokio::spawn(async move {
-            while let Some((event, res_tx)) = rx.recv().await {
-                let response = pm_clone
-                    .handle_event(&event.event_name, event.payload)
-                    .await;
-                let _ = res_tx.send(response);
-            }
-        });
-
-        self.petal_senders.insert("chryzantema-pm".to_string(), tx);
-    }
-
     /// Registers a type-erased dynamic petal and spawns its dedicated asynchronous background task.
-    pub async fn register_petal(&self, petal: Box<dyn DynamicPetal>) {
+    pub fn register_petal(&mut self, petal: Box<dyn DynamicPetal>) {
+        // 1. Extract the name using the trait method
         let petal_name = petal.name().to_string();
 
-        // 1. Fetch metadata and store it in the DashMap
-        let metadata = petal.metadata().await;
-        self.petals_metadata.insert(petal_name.clone(), metadata);
-
-        // 2. Spawn background worker
+        // 2. Convert the Box into an Arc directly to share it with the Tokio task thread safely
         let worker_petal: Arc<dyn DynamicPetal> = Arc::from(petal);
+
+        // 3. Create the multi-producer, single-consumer routing channel
         let (tx, mut rx) = mpsc::channel::<(Event, oneshot::Sender<Types>)>(32);
 
+        // 4. Spawn the background message parsing loop
         tokio::spawn(async move {
             while let Some((event, res_tx)) = rx.recv().await {
+                // 5. Direct, clean encapsulation invocation!
+                // The underlying map-lookup and context-referencing happen inside the trait execution.
                 let response = match worker_petal
                     .dispatch_event(&event.event_name, event.payload)
                     .await
@@ -63,185 +43,14 @@ impl PetalManager {
                     Ok(result) => result,
                     Err(e) => Types::ErrorMessage(format!("Execution failed: {}", e)),
                 };
+
+                // Return the response back to the socket handler via oneshot channel
                 let _ = res_tx.send(response);
             }
         });
 
+        // 6. Store the sender handle so core/lib.rs can dispatch incoming socket streams here
         self.petal_senders.insert(petal_name, tx);
-    }
-
-    pub async fn handle_event(&self, event_name: &str, payload: Types) -> Types {
-        match event_name {
-            "add" => {
-                if let Types::Message(petal_path) = payload {
-                    let path = Path::new(&petal_path);
-                    if !path.is_file() {
-                        return Types::ErrorMessage(format!("Incorrect path: {}", petal_path));
-                    }
-
-                    let is_wasm = path
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .map(|ext| ext == "wasm")
-                        .unwrap_or(false);
-
-                    if !is_wasm {
-                        return Types::ErrorMessage(format!("Incorrect file type: {}", petal_path));
-                    }
-
-                    let petal_name = path
-                        .file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .unwrap_or("InvalidFileName")
-                        .to_string();
-
-                    match WasmPetal::new(&petal_name, path) {
-                        Ok(petal) => {
-                            self.register_petal(Box::new(petal)).await;
-                            Types::Success
-                        }
-                        Err(e) => Types::ErrorMessage(format!("Petal creation error: {}", e)),
-                    }
-                } else {
-                    Types::ErrorMessage(String::from("Incorrect datatype received"))
-                }
-            }
-            "terminate" => {
-                if let Types::Message(petal_name) = payload {
-                    if self.petal_senders.remove(&petal_name).is_some() {
-                        self.petals_metadata.remove(&petal_name); // Also clean up metadata
-                        Types::Success
-                    } else {
-                        Types::ErrorMessage(format!(
-                            "No petal with name `{}` exists in registry",
-                            petal_name
-                        ))
-                    }
-                } else {
-                    Types::ErrorMessage(String::from("Incorrect datatype received"))
-                }
-            }
-            "reload" => {
-                if let Types::Message(petal_path) = payload {
-                    let path = Path::new(&petal_path);
-                    if !path.is_file() {
-                        return Types::ErrorMessage(format!("Incorrect path: {}", petal_path));
-                    }
-
-                    let is_wasm = path
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .map(|ext| ext == "wasm")
-                        .unwrap_or(false);
-
-                    if !is_wasm {
-                        return Types::ErrorMessage(format!("Incorrect file type: {}", petal_path));
-                    }
-
-                    let petal_name = path
-                        .file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .unwrap_or("InvalidFileName")
-                        .to_string();
-
-                    self.petal_senders.remove(&petal_name);
-                    self.petals_metadata.remove(&petal_name);
-
-                    if let Ok(petal) = WasmPetal::new(&petal_name, path) {
-                        self.register_petal(Box::new(petal)).await;
-                        Types::Success
-                    } else {
-                        Types::ErrorMessage(String::from("Petal creation error"))
-                    }
-                } else {
-                    Types::ErrorMessage(String::from("Incorrect datatype received"))
-                }
-            }
-            "list" => {
-                let petals: Vec<String> = self
-                    .petal_senders
-                    .iter()
-                    .map(|entry| entry.key().clone())
-                    .collect();
-
-                if petals.is_empty() {
-                    Types::Message("No petals currently loaded.".to_string())
-                } else {
-                    Types::Message(format!("Active petals: {}", petals.join(", ")))
-                }
-            }
-            "metadata" => {
-                if let Types::Message(petal_name) = payload {
-                    if let Some(meta) = self.petals_metadata.get(&petal_name) {
-                        match serde_json::to_value(&*meta) {
-                            Ok(val) => Types::Custom(val),
-                            Err(e) => {
-                                Types::ErrorMessage(format!("Failed to serialize metadata: {}", e))
-                            }
-                        }
-                    } else {
-                        Types::ErrorMessage(format!("No metadata found for petal: {}", petal_name))
-                    }
-                } else {
-                    Types::ErrorMessage(String::from("Incorrect datatype received for metadata"))
-                }
-            }
-            "list_tools_full" => {
-                let mut all_tools: Vec<serde_json::Value> = Vec::new();
-
-                for entry in self.petals_metadata.iter() {
-                    let petal_name = entry.key();
-                    let metadata = entry.value();
-
-                    // Use the new helper to get properly prefixed ToolDefinitions
-                    for tool_def in metadata.get_all_tool_definitions(petal_name) {
-                        if let Ok(val) = serde_json::to_value(tool_def) {
-                            all_tools.push(val);
-                        }
-                    }
-                }
-
-                Types::Custom(serde_json::Value::Array(all_tools))
-            }
-            "get_tool" => {
-                if let Types::Message(tool_query) = payload {
-                    // Expecting format "petal_name::tool_name"
-                    let parts: Vec<&str> = tool_query.splitn(2, "::").collect();
-
-                    if parts.len() == 2 {
-                        let petal_name = parts[0];
-                        let tool_name = parts[1];
-
-                        if let Some(meta) = self.petals_metadata.get(petal_name) {
-                            if let Some(tool_info) = meta.events.get(tool_name) {
-                                match serde_json::to_value(tool_info) {
-                                    Ok(val) => Types::Custom(val),
-                                    Err(e) => Types::ErrorMessage(format!(
-                                        "Failed to serialize tool info: {}",
-                                        e
-                                    )),
-                                }
-                            } else {
-                                Types::ErrorMessage(format!(
-                                    "Tool '{}' not found in petal '{}'",
-                                    tool_name, petal_name
-                                ))
-                            }
-                        } else {
-                            Types::ErrorMessage(format!("Petal '{}' not found", petal_name))
-                        }
-                    } else {
-                        Types::ErrorMessage(
-                            "Invalid tool query format. Expected 'petal_name::tool_name'"
-                                .to_string(),
-                        )
-                    }
-                } else {
-                    Types::ErrorMessage(String::from("Incorrect datatype received for get_tool"))
-                }
-            }
-            _ => Types::ErrorMessage(format!("Unknown PetalManager event: {}", event_name)),
-        }
     }
 }
 

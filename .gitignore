@@ -2,5 +2,4 @@
 **/*.rs.bk
 .envrc
 /.direnv
-/result
 

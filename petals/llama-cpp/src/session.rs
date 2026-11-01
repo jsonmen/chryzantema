@@ -1,6 +1,6 @@
 #![allow(clippy::too_many_arguments)]
 
-use crate::tool_caller::ToolCaller;
+use crate::context_manager::{ChatMessage, ContextManager};
 use crate::types::LlamaParameters;
 use anyhow::Context;
 use llama_cpp_2::{
@@ -8,7 +8,7 @@ use llama_cpp_2::{
     context::{LlamaContext, params::LlamaContextParams},
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
-    model::{AddBos, LlamaChatMessage, LlamaChatTemplate, LlamaModel},
+    model::{AddBos, LlamaModel},
     sampling::LlamaSampler,
     send_logs_to_tracing,
 };
@@ -28,12 +28,9 @@ unsafe impl Sync for LlamaSamplerSend {}
 pub struct LlamaSession {
     pub model_name: String,
     pub active_model: LlamaModel,
-    pub system_prompt: String,
     pub params: LlamaParameters,
     pub active_sampler: LlamaSamplerSend,
-    pub template: LlamaChatTemplate,
-    pub history: Vec<LlamaChatMessage>,
-    pub tool_caller: ToolCaller,
+    pub context_manager: ContextManager<'static>,
     pub chat_mode: bool,
     pub n_past: i32,
 
@@ -47,27 +44,22 @@ impl LlamaSession {
     pub fn new_session(
         model_name: String,
         active_model: LlamaModel,
-        system_prompt: String,
         params: LlamaParameters,
         active_sampler: LlamaSamplerSend,
-        template: LlamaChatTemplate,
         backend: Arc<LlamaBackend>,
         ctx_params: LlamaContextParams,
-        tool_caller: ToolCaller,
+        context_manager: ContextManager<'static>,
     ) -> Self {
         send_logs_to_tracing(LogOptions::default().with_logs_enabled(false));
 
         LlamaSessionBuilder {
             model_name,
             active_model,
-            system_prompt,
             params,
             active_sampler,
-            template,
-            history: Vec::new(),
+            context_manager,
             chat_mode: false,
             n_past: 0,
-            tool_caller,
             active_context_builder: move |model_ref| {
                 let ctx = model_ref
                     .new_context(&backend, ctx_params)
@@ -85,37 +77,20 @@ impl LlamaSession {
             let sampler = &mut fields.active_sampler.0;
             let ctx = &mut fields.active_context.0;
             let n_past = fields.n_past;
-            let history = fields.history;
-            let template = fields.template;
-            let system_prompt = fields.system_prompt;
             let params = fields.params;
-            let tool_caller = &mut fields.tool_caller;
+            let context_manager = &mut fields.context_manager;
             let chat_mode = *fields.chat_mode;
 
             if !chat_mode {
-                history.clear();
+                context_manager.clear_history();
                 *n_past = 0;
                 ctx.clear_kv_cache();
             }
 
-            if history.is_empty() && !system_prompt.is_empty() {
-                history.push(LlamaChatMessage::new(
-                    "system".to_string(),
-                    system_prompt.clone(),
-                )?);
-            }
-
-            let current_message = LlamaChatMessage::new(role, message)?;
-            history.push(current_message.clone());
-
-            let prompt = if *n_past == 0 {
-                model.apply_chat_template(template, history, true)?
-            } else {
-                model.apply_chat_template(template, &[current_message], true)?
-            };
+            let prompt = context_manager.add_chat_message(role, message)?;
 
             let tokens = model
-                .str_to_token(&prompt, AddBos::Always)
+                .str_to_token(&prompt, AddBos::Never)
                 .context("Prompt Tokenization Error")?;
 
             if tokens.is_empty() {
@@ -138,35 +113,21 @@ impl LlamaSession {
             let mut response_text = String::new();
             let n_ctx = ctx.n_ctx();
             let eos_token = model.token_eos();
-            let mut last_tool_call_position = 0;
+            let mut last_tool_call_end = 0;
 
             while *n_past < n_ctx as i32 {
                 let next_token = sampler.sample(ctx, batch.n_tokens() - 1);
                 sampler.accept(next_token);
 
                 if model.is_eog_token(next_token) || next_token == eos_token {
-                    if let Some((tool_call, tool_call_position)) =
-                        Self::extract_tool_call(&response_text[last_tool_call_position..])
+                    if let Some((tool_call_end, tool_response)) =
+                        context_manager.call_tool(&response_text[last_tool_call_end..])?
                     {
-                        let tool_response = match tool_caller.call_tool(&tool_call)? {
-                            chryzantema_types::Types::Message(msg) => msg,
-                            chryzantema_types::Types::ErrorMessage(err) => {
-                                format!("Error: {}", err)
-                            }
-                            chryzantema_types::Types::Custom(val) => val.to_string(),
-                            _ => "Tool executed successfully.".to_string(),
-                        };
-
-                        history.push(LlamaChatMessage::new("tool".to_string(), tool_response)?);
-
-                        let prompt = model.apply_chat_template(
-                            template,
-                            &[history.last().unwrap().clone()],
-                            true,
-                        )?;
+                        let tool_response_prompt = context_manager
+                            .add_chat_message(String::from("tool"), tool_response)?;
 
                         let tokens = model
-                            .str_to_token(&prompt, AddBos::Always)
+                            .str_to_token(&tool_response_prompt, AddBos::Never)
                             .context("Prompt Tokenization Error")?;
 
                         if !tokens.is_empty() {
@@ -186,7 +147,7 @@ impl LlamaSession {
                             *n_past += batch.n_tokens();
                         }
 
-                        last_tool_call_position += tool_call_position;
+                        last_tool_call_end += tool_call_end;
                         continue;
                     }
                     break;
@@ -202,50 +163,28 @@ impl LlamaSession {
                 ctx.decode(&mut batch).context("Decoding Error")?;
                 *n_past += 1;
             }
-
-            history.push(LlamaChatMessage::new(
-                "assistant".to_string(),
-                response_text.clone(),
-            )?);
+            let _ = context_manager
+                .add_chat_message(String::from("assistant"), response_text.clone())?;
 
             Ok(response_text)
         })
     }
 
     /// Loads history from ChatMeta struct, populates the KV cache, and enables chat mode
-    pub fn load_chat_history(&mut self, messages: Vec<(String, String)>) -> anyhow::Result<()> {
-        self.with_mut(|fields| -> anyhow::Result<()> {
+    pub fn load_chat_history(&mut self, messages: Vec<ChatMessage>) -> anyhow::Result<()> {
+        self.with_mut(|mut fields| -> anyhow::Result<()> {
             let model = fields.active_model;
-            let sampler = &mut fields.active_sampler.0;
             let ctx = &mut fields.active_context.0;
             let n_past = fields.n_past;
-            let history = fields.history;
-            let template = fields.template;
             let params = fields.params;
-            let system_prompt = fields.system_prompt;
+            let context_manager = &mut fields.context_manager;
 
-            history.clear();
+            context_manager.clear_history();
             *n_past = 0;
             ctx.clear_kv_cache();
+            context_manager.extend_history(messages);
 
-            if !system_prompt.is_empty() {
-                history.push(LlamaChatMessage::new(
-                    "system".to_string(),
-                    system_prompt.clone(),
-                )?);
-            }
-
-            for (role, msg) in messages {
-                history.push(LlamaChatMessage::new(role, msg)?);
-            }
-
-            if history.is_empty() {
-                *fields.chat_mode = true;
-                return Ok(());
-            }
-
-            let full_prompt = model.apply_chat_template(template, history, false)?;
-
+            let full_prompt = context_manager.render_history(false)?;
             let tokens = model
                 .str_to_token(&full_prompt, AddBos::Always)
                 .context("Failed to tokenize loaded chat history")?;
@@ -260,7 +199,6 @@ impl LlamaSession {
             let last_token_idx = tokens.len() - 1;
 
             for (i, &token) in tokens.iter().enumerate() {
-                sampler.accept(token);
                 batch
                     .add(token, *n_past + i as i32, &[0], i == last_token_idx)
                     .context("Failed to add token to batch")?;
@@ -287,13 +225,6 @@ impl LlamaSession {
             *c = enable;
             *c
         })
-    }
-
-    /// Extracts the raw `<tool_call>...</tool_call>` block from the model's output.
-    pub fn extract_tool_call(response: &str) -> Option<(String, usize)> {
-        let start = response.find("<tool_call>")?;
-        let end = response.find("</tool_call>")? + 11;
-        Some((response[start..end].to_string(), end))
     }
 }
 

@@ -1,0 +1,344 @@
+use minijinja::{Environment, context};
+use regex::Regex;
+use serde::Deserialize;
+use serde_json::Map;
+
+use chryzantema_config::Settings;
+use chryzantema_proto::{Event, receive_event, send_event};
+use tokio::net::UnixStream;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::runtime::Handle;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChatMessage {
+    pub role: String,
+    pub message: String,
+}
+
+pub struct ContextManager<'a> {
+    template_environment: Environment<'a>,
+    system_prompt: String,
+    history: Vec<ChatMessage>,
+    reader: OwnedReadHalf,
+    writer: OwnedWriteHalf,
+    tools: Vec<String>,
+    function_regex: Option<Regex>,
+    parameter_regex: Option<Regex>,
+}
+
+impl<'a> ContextManager<'a> {
+    pub async fn new(
+        system_prompt: String,
+        chat_template: String,
+        function_regex: Option<String>,
+        parameter_regex: Option<String>,
+    ) -> anyhow::Result<Self> {
+        let settings = Settings::default();
+        let socket = UnixStream::connect(&settings.socket_path).await?;
+        let (reader, writer) = socket.into_split();
+
+        let mut template_environment = Environment::new();
+        template_environment.add_template_owned(String::from("chat"), chat_template)?;
+
+        Ok(Self {
+            template_environment,
+            system_prompt,
+            history: Vec::new(),
+            reader,
+            writer,
+            tools: Vec::new(),
+            function_regex: function_regex.as_deref().map(Regex::new).transpose()?,
+            parameter_regex: parameter_regex.as_deref().map(Regex::new).transpose()?,
+        })
+    }
+
+    pub async fn init_tools(&mut self) -> anyhow::Result<()> {
+        let event = Event {
+            petal_name: "chryzantema-pm".to_string(),
+            event_name: "list_tools_full".to_string(),
+            payload: chryzantema_types::Types::Message(String::new()),
+        };
+
+        send_event(&mut self.writer, &event).await?;
+        let response = receive_event(&mut self.reader).await?;
+
+        if let chryzantema_types::Types::Custom(value) = response.payload {
+            if let Some(arr) = value.as_array() {
+                for tool in arr {
+                    self.tools.push(tool.to_string());
+                }
+            }
+        }
+
+        Ok(())
+    }
+    /// Bulk-appends messages to the history without rendering.
+    pub fn extend_history(&mut self, messages: impl IntoIterator<Item = ChatMessage>) {
+        self.history.extend(messages);
+    }
+    pub fn clear_history(&mut self) {
+        self.history.clear()
+    }
+
+    /// Renders the entire history by applying the per-message template to each
+    /// message in order. The `add_generation_prompt` flag is passed only on the
+    /// last message, so the template emits `<|im_start|>assistant\n` right after
+    /// the final turn.
+    pub fn render_history(&self, add_generation_prompt: bool) -> anyhow::Result<String> {
+        let template = self.template_environment.get_template("chat")?;
+        let mut out = String::new();
+        let len = self.history.len();
+
+        for (i, m) in self.history.iter().enumerate() {
+            let is_last = i + 1 == len;
+            let rendered = template.render(context!(
+                role => &m.role,
+                message => &m.message,
+                add_generation_prompt => add_generation_prompt && is_last,
+            ))?;
+
+            out.push_str(&rendered);
+        }
+
+        Ok(out)
+    }
+
+    pub fn add_chat_message(&mut self, role: String, message: String) -> anyhow::Result<String> {
+        let template = self.template_environment.get_template("chat")?;
+        let mut out = String::new();
+
+        if self.history.is_empty() && role != "system" {
+            // Raw (token-free) system content, with tools baked in — stored in history
+            // so it's self-contained and easy to save.
+            let sys_content = template.render(context!(
+                raw => true,
+                role => "system",
+                message => &self.system_prompt,
+                tools => &self.tools,
+            ))?;
+            self.history.push(ChatMessage {
+                role: "system".into(),
+                message: sys_content,
+            });
+
+            // Rendered (with ChatML tokens) system turn — prepended to this
+            // method's return value so the caller gets a complete prompt chunk.
+            out.push_str(&template.render(context!(
+                role => "system",
+                message => &self.system_prompt,
+                tools => &self.tools,
+                add_generation_prompt => false,
+            ))?);
+        }
+
+        self.history.push(ChatMessage {
+            role: role.clone(),
+            message: message.clone(),
+        });
+
+        out.push_str(&template.render(context!(
+            role => &role,
+            message => &message,
+            add_generation_prompt => true,
+        ))?);
+
+        Ok(out)
+    }
+
+    /// Parses the LLM's tool call string, dispatches the event, and returns
+    /// the tool result as a plain `String` ready to be fed back to the model.
+    pub fn call_tool(&mut self, response: &str) -> anyhow::Result<Option<(usize, String)>> {
+        let Some((tool_call_end, function_name, parameters)) = self.parse_tool_call(response)?
+        else {
+            return Ok(None);
+        };
+
+        let (petal_name, event_name) = function_name.split_once("::").ok_or_else(|| {
+            anyhow::anyhow!(
+                "Invalid function name '{}'. Expected 'petal_name::event_name'",
+                function_name
+            )
+        })?;
+
+        let event = Event {
+            petal_name: petal_name.to_string(),
+            event_name: event_name.to_string(),
+            payload: chryzantema_types::Types::Custom(serde_json::Value::Object(parameters)),
+        };
+
+        let rendered = tokio::task::block_in_place(|| {
+            Handle::current().block_on(async {
+                send_event(&mut self.writer, &event).await?;
+                let response = receive_event(&mut self.reader).await?;
+                Ok::<String, anyhow::Error>(match response.payload {
+                    chryzantema_types::Types::Message(msg) => msg,
+                    chryzantema_types::Types::ErrorMessage(err) => format!("Error: {}", err),
+                    chryzantema_types::Types::Custom(val) => val.to_string(),
+                    _ => "Tool executed successfully.".to_string(),
+                })
+            })
+        })?;
+
+        Ok(Some((tool_call_end, rendered)))
+    }
+
+    // ------------------------------------------------------------------
+    // Parsing helpers
+    // ------------------------------------------------------------------
+
+    /// Returns `(function_name, parameters)`.
+    ///
+    /// Strategy:
+    /// - If `function_regex` is present:
+    ///   - 2+ capture groups → group 1 = name, group 2 = body.
+    ///   - 1 capture group   → group 1 = full JSON envelope (name inside).
+    /// - If `function_regex` is absent → the whole text is treated as JSON.
+    ///
+    /// Parameter extraction from the body:
+    /// - `parameter_regex = Some` → XML-style `<parameter=k>v</parameter>`.
+    /// - `parameter_regex = None`  → body is JSON (envelope or bare args).
+    fn parse_tool_call(
+        &self,
+        text: &str,
+    ) -> anyhow::Result<Option<(usize, String, Map<String, serde_json::Value>)>> {
+        let Some(re) = &self.function_regex else {
+            return Self::try_parse_json_envelope(text);
+        };
+
+        let Some(caps) = re.captures(text) else {
+            return Ok(None);
+        };
+
+        // Byte offset just past the end of the whole regex match (group 0).
+        // `Match::end()` is exclusive, so this is the position right after the
+        // closing token of the tool call (e.g. after `</tool_call>` or
+        // `</function>` depending on the regex).
+        let tool_call_end = caps
+            .get(0)
+            .ok_or_else(|| anyhow::anyhow!("function_regex produced no full match"))?
+            .end();
+
+        if caps.len() >= 3 {
+            let name = caps
+                .get(1)
+                .ok_or_else(|| anyhow::anyhow!("function_regex missing name group"))?
+                .as_str()
+                .to_string();
+            let body = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+
+            let params = match &self.parameter_regex {
+                Some(pre) => Self::parse_xml_params(pre, body),
+                None => Self::parse_json_args(body)?,
+            };
+            Ok(Some((tool_call_end, name, params)))
+        } else {
+            let body = caps
+                .get(1)
+                .map(|m| m.as_str())
+                .or_else(|| caps.get(0).map(|m| m.as_str()))
+                .ok_or_else(|| anyhow::anyhow!("function_regex produced empty match"))?;
+            let (name, params) = Self::parse_json_envelope(body)?;
+            Ok(Some((tool_call_end, name, params)))
+        }
+    }
+
+    /// Parses `<parameter=k>v</parameter>` entries from `body`.
+    /// Each value is tried as JSON; on failure it's stored as a string.
+    fn parse_xml_params(re: &Regex, body: &str) -> Map<String, serde_json::Value> {
+        let mut parameters = Map::new();
+        for caps in re.captures_iter(body) {
+            let Some(name) = caps.get(1).map(|m| m.as_str()) else {
+                continue;
+            };
+            let Some(raw) = caps.get(2).map(|m| m.as_str().trim()) else {
+                continue;
+            };
+            let value = serde_json::from_str(raw)
+                .unwrap_or_else(|_| serde_json::Value::String(raw.to_string()));
+            parameters.insert(name.to_string(), value);
+        }
+        parameters
+    }
+
+    /// Parses a JSON body that contains only the arguments object.
+    fn parse_json_args(body: &str) -> anyhow::Result<Map<String, serde_json::Value>> {
+        let trimmed = body.trim();
+        if trimmed.is_empty() {
+            return Ok(Map::new());
+        }
+        let parsed: serde_json::Value = serde_json::from_str(trimmed)
+            .map_err(|e| anyhow::anyhow!("arguments are not valid JSON: {e}"))?;
+        match parsed {
+            serde_json::Value::Object(m) => Ok(m),
+            serde_json::Value::Null => Ok(Map::new()),
+            other => Err(anyhow::anyhow!(
+                "arguments must be a JSON object, got {}",
+                other
+            )),
+        }
+    }
+
+    /// Parses the `{"name": ..., "arguments": {...}}` envelope
+    /// (and tolerates `"parameters"` or a JSON-string `arguments` field).
+    /// Also handles a bare args object if no `name` is present — but a name
+    /// is required, so that case is an error.
+    fn parse_json_envelope(body: &str) -> anyhow::Result<(String, Map<String, serde_json::Value>)> {
+        let trimmed = body.trim();
+        let parsed: serde_json::Value = serde_json::from_str(trimmed)
+            .map_err(|e| anyhow::anyhow!("tool call body is not valid JSON: {e}"))?;
+
+        let mut map = match parsed {
+            serde_json::Value::Object(m) => m,
+            other => {
+                return Err(anyhow::anyhow!(
+                    "tool call body must be a JSON object, got {}",
+                    other
+                ));
+            }
+        };
+
+        let name = map
+            .remove("name")
+            .and_then(|v| v.as_str().map(String::from))
+            .ok_or_else(|| anyhow::anyhow!("tool call JSON is missing a 'name' field"))?;
+
+        let args = map
+            .remove("arguments")
+            .or_else(|| map.remove("parameters"))
+            .unwrap_or(serde_json::Value::Object(Map::new()));
+
+        let params = match args {
+            serde_json::Value::Object(m) => m,
+            serde_json::Value::String(s) => {
+                // Some models emit arguments as a JSON-encoded string
+                match serde_json::from_str::<serde_json::Value>(&s) {
+                    Ok(serde_json::Value::Object(m)) => m,
+                    _ => return Err(anyhow::anyhow!("'arguments' string is not a JSON object")),
+                }
+            }
+            serde_json::Value::Null => Map::new(),
+            _ => return Err(anyhow::anyhow!("'arguments' field must be an object")),
+        };
+
+        Ok((name, params))
+    }
+    fn try_parse_json_envelope(
+        text: &str,
+    ) -> anyhow::Result<Option<(usize, String, Map<String, serde_json::Value>)>> {
+        let trimmed = text.trim();
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            return Ok(None);
+        };
+        let serde_json::Value::Object(map) = &parsed else {
+            return Ok(None);
+        };
+        if !map.contains_key("name") {
+            return Ok(None);
+        }
+        // End of the JSON content in the original string (after trimming trailing
+        // whitespace only, so leading whitespace is preserved in the offset).
+        let tool_call_end = text.trim_end().len();
+        let (name, params) = Self::parse_json_envelope(trimmed)?;
+        Ok(Some((tool_call_end, name, params)))
+    }
+}

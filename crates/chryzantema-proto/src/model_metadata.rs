@@ -267,6 +267,12 @@ pub struct ModelMetadata {
     pub params: ModelParameters,
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct ModelEntry {
+    system_prompt: String,
+    params: ModelParameters,
+}
+
 // ============================================================================
 // 4. Tests
 // ============================================================================

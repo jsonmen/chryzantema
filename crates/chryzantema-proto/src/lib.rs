@@ -14,7 +14,7 @@ mod model_metadata;
 mod petal_metadata;
 
 #[cfg(feature = "chat-metadata")]
-pub use chat_metadata::{ChatEntry, ChatMetadata};
+pub use chat_metadata::{ChatEntry, ChatListItem, ChatMetadata};
 
 #[cfg(feature = "chat-message")]
 pub use chat_metadata::ChatMessage;
@@ -27,8 +27,8 @@ pub use event::Event;
 
 #[cfg(feature = "model-metadata")]
 pub use model_metadata::{
-    LlamaParameters, ModelMetadata, ModelParameters, OpenRouterParameters, ToolCallFormat,
-    ToolCallKind,
+    LlamaParameters, ModelEntry, ModelMetadata, ModelParameters, OpenRouterParameters,
+    ToolCallFormat, ToolCallKind,
 };
 
 #[cfg(feature = "petal-metadata")]

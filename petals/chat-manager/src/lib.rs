@@ -1,4 +1,4 @@
-use chryzantema_proto::{ChatEntry, ChatMetadata};
+use chryzantema_proto::{ChatEntry, ChatListItem, ChatMetadata};
 use chryzantema_types::Types;
 use extism_pdk::*;
 use serde::{Deserialize, Serialize};
@@ -8,12 +8,6 @@ use std::collections::BTreeMap;
 extern "ExtismHost" {
     fn read_cache_file(filename: String) -> String;
     fn write_cache_file(filename: String, file_content: String);
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct ChatListItem {
-    pub chat_id: String,
-    pub title: String,
 }
 
 const CHATS_FILE: &str = "chats.json";

@@ -29,6 +29,12 @@ pub struct ChatEntry {
     pub meta: ChatMetadata,
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct ChatListItem {
+    pub chat_id: String,
+    pub title: String,
+}
+
 // ============================================================================
 // Tests
 // ============================================================================

@@ -1,5 +1,5 @@
 #![recursion_limit = "256"]
-use chryzantema_proto::{ModelMetadata, ModelParameters};
+use chryzantema_proto::{ModelEntry, ModelMetadata, ModelParameters};
 use chryzantema_types::Types;
 use extism_pdk::*;
 use serde::{Deserialize, Serialize};
@@ -10,12 +10,6 @@ extern "ExtismHost" {
     fn download_hf_model(repo_path: String, filename: String) -> String;
     fn read_cache_file(filename: String) -> String;
     fn write_cache_file(filename: String, file_content: String);
-}
-
-#[derive(Serialize, Deserialize)]
-struct ModelEntry {
-    system_prompt: String,
-    params: ModelParameters,
 }
 
 #[plugin_fn]
@@ -64,7 +58,7 @@ pub fn add_model(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
             match read_cache_file("models.json".to_string()) {
                 Ok(existing_content) => {
                     // Try parsing the existing file; fallback to empty map if file is empty/malformed
-                    serde_json::from_str(&existing_content).unwrap_or_default()
+                    serde_json::from_str(&existing_content)?
                 }
                 Err(_) => {
                     // If the file does not exist yet, start a fresh map
@@ -170,7 +164,7 @@ pub fn get_model(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
     // 1. Extract the requested model name from the input message payload
     if let Types::Message(model_name) = payload {
         // 2. Read the models database file from the host cache storage
-        let current_models: BTreeMap<String, ModelEntry> = unsafe {
+        let mut current_models: BTreeMap<String, ModelEntry> = unsafe {
             match read_cache_file("models.json".to_string()) {
                 Ok(existing_content) => serde_json::from_str(&existing_content).unwrap_or_default(),
                 Err(_) => {
@@ -182,13 +176,20 @@ pub fn get_model(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
         };
 
         // 3. Look up the specific model entry inside our map
-        if let Some(entry) = current_models.get(&model_name) {
-            // 4. Convert our ModelEntry directly into a serde_json::Value
-            match serde_json::to_value(entry) {
-                Ok(json_value) => {
-                    // Return it wrapped safely inside Types::Custom
-                    return Ok(Json(Types::Custom(json_value)));
-                }
+        if let Some(entry) = current_models.remove(&model_name) {
+            let ModelEntry {
+                system_prompt,
+                params,
+            } = entry;
+
+            let metadata = ModelMetadata {
+                model_name,
+                system_prompt,
+                params,
+            };
+
+            match serde_json::to_value(metadata) {
+                Ok(json_value) => return Ok(Json(Types::Custom(json_value))),
                 Err(_) => {
                     return Ok(Json(Types::ErrorMessage(
                         "Failed to serialize entry data structure into Custom value".to_string(),

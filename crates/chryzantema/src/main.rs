@@ -90,6 +90,7 @@ async fn handle_send(
     let response_event = receive_event(reader).await?;
     match response_event.payload {
         Types::Trigger => println!("⚡ [Trigger] Received empty trigger from '{petal_name}'"),
+        Types::Success => println!("⚡ [Success] Received success from '{petal_name}'"),
         Types::Message(msg) => println!("Message: {msg}"),
         Types::ChatMessage { role, message } => println!("💬 [{role}]: {message}"),
         Types::Custom(value) => {
@@ -207,8 +208,10 @@ async fn main() -> anyhow::Result<()> {
         Some((_, _)) => unreachable!(),
         None => {
             tracing::info!("Chryzantema server running...");
-            let pm = initialize_system();
-            run_server(config.socket_path, Arc::new(pm)).await?;
+            let pm = initialize_system().await;
+            let arc_pm = Arc::new(pm);
+            Arc::clone(&arc_pm).register_pm_petal().await;
+            run_server(config.socket_path, arc_pm).await?;
         }
     }
 

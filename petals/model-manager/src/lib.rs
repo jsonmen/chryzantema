@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 mod model_meta;
 use chryzantema_types::Types;
 use extism_pdk::*;
@@ -234,4 +235,327 @@ pub fn list_models(Json(_payload): Json<Types>) -> FnResult<Json<Types>> {
             "Failed to serialize model list into Custom value".to_string(),
         ))),
     }
+}
+
+#[plugin_fn]
+pub fn metadata() -> FnResult<Vec<u8>> {
+    // Shared Llama.cpp sampling & hardware parameters
+    let llama_params = serde_json::json!({
+        "temp": {
+            "type": "number",
+            "description": "Sampling temperature (default: 0.80)"
+        },
+        "top_p": {
+            "type": "number",
+            "description": "Top-p (nucleus) sampling (default: 0.95)"
+        },
+        "top_k": {
+            "type": "integer",
+            "description": "Top-k sampling (default: 40)"
+        },
+        "min_p": {
+            "type": "number",
+            "description": "Min-p sampling (default: 0.05)"
+        },
+        "xtc_threshold": {
+            "type": "number",
+            "description": "XTC threshold (default: 0.10)"
+        },
+        "xtc_probability": {
+            "type": "number",
+            "description": "XTC probability (default: 0.00)"
+        },
+        "presence_penalty": {
+            "type": "number",
+            "description": "Presence penalty (default: 0.00)"
+        },
+        "frequency_penalty": {
+            "type": "number",
+            "description": "Frequency penalty (default: 0.00)"
+        },
+        "repeat_penalty": {
+            "type": "number",
+            "description": "Repeat penalty (default: 1.00)"
+        },
+        "repeat_last_n": {
+            "type": "integer",
+            "description": "Last n tokens to consider for repeat penalty (default: 64)"
+        },
+        "dry_multiplier": {
+            "type": "number",
+            "description": "DRY multiplier (default: 0.00)"
+        },
+        "dry_base": {
+            "type": "number",
+            "description": "DRY base (default: 1.75)"
+        },
+        "dry_allowed_length": {
+            "type": "integer",
+            "description": "DRY allowed length (default: 2)"
+        },
+        "micro_stat": {
+            "type": "integer",
+            "description": "Microstat mode (default: 0)"
+        },
+        "max_predict": {
+            "type": "integer",
+            "description": "Maximum tokens to predict (-1 = infinite, default: -1)"
+        },
+        "stop_strings": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Stop sequences"
+        },
+        "seed": {
+            "type": "integer",
+            "description": "RNG seed (-1 = random, default: -1)"
+        },
+        "ignore_eos": {
+            "type": "boolean",
+            "description": "Ignore end-of-sequence token (default: false)"
+        },
+        "grammar": {
+            "type": "string",
+            "description": "GBNF grammar string (default: empty)"
+        },
+        "chat_template": {
+            "type": "string",
+            "description": "Chat template name (default: \"chatml\")"
+        },
+        "context_size": {
+            "type": "integer",
+            "description": "Context window size (default: 2048)"
+        },
+        "flash_attn": {
+            "type": "integer",
+            "description": "Flash attention (-1 = auto, default: -1)"
+        },
+        "main_gpu_index": {
+            "type": "integer",
+            "description": "Main GPU index (default: 0)"
+        },
+        "number_of_cpu_threads": {
+            "type": "integer",
+            "description": "Number of CPU threads (default: 4)"
+        },
+        "batch_size": {
+            "type": "integer",
+            "description": "Logical batch size (default: 2048)"
+        },
+        "physical_batch_size": {
+            "type": "integer",
+            "description": "Physical batch size (default: 512)"
+        },
+        "mlock": {
+            "type": "boolean",
+            "description": "Force system to keep model in RAM (default: false)"
+        },
+        "n_gpu_layers": {
+            "type": "integer",
+            "description": "Number of layers to offload to GPU (-1 = all, default: -1)"
+        },
+        "cache_type_k": {
+            "type": "string",
+            "description": "KV cache type for K (default: \"f16\")"
+        }
+    });
+
+    let tools = serde_json::json!([
+        {
+            "type": "function",
+            "function": {
+                "name": "add_model",
+                "description": "Register a new model. Supports HuggingFace (will be downloaded), local LlamaCpp, or OpenRouter.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "model_name": {
+                            "type": "string",
+                            "description": "Unique name that will be used to refer to this model later"
+                        },
+                        "system_prompt": {
+                            "type": "string",
+                            "description": "Default system prompt for this model"
+                        },
+                        "meta": {
+                            "description": "Model backend configuration. Discriminated by the 'type' field.",
+                            "oneOf": [
+                                {
+                                    "type": "object",
+                                    "title": "HuggingFace",
+                                    "properties": {
+                                        "type": { "type": "string", "const": "HuggingFace" },
+                                        "repo_path": {
+                                            "type": "string",
+                                            "description": "Hugging Face repository (e.g. 'TheBloke/Mistral-7B-Instruct-v0.2-GGUF')"
+                                        },
+                                        "filename": {
+                                            "type": "string",
+                                            "description": "Exact filename inside the repo (e.g. 'mistral-7b-instruct-v0.2.Q5_K_M.gguf')"
+                                        },
+                                        // all LlamaParameters fields
+                                        "temp": llama_params["temp"],
+                                        "top_p": llama_params["top_p"],
+                                        "top_k": llama_params["top_k"],
+                                        "min_p": llama_params["min_p"],
+                                        "xtc_threshold": llama_params["xtc_threshold"],
+                                        "xtc_probability": llama_params["xtc_probability"],
+                                        "presence_penalty": llama_params["presence_penalty"],
+                                        "frequency_penalty": llama_params["frequency_penalty"],
+                                        "repeat_penalty": llama_params["repeat_penalty"],
+                                        "repeat_last_n": llama_params["repeat_last_n"],
+                                        "dry_multiplier": llama_params["dry_multiplier"],
+                                        "dry_base": llama_params["dry_base"],
+                                        "dry_allowed_length": llama_params["dry_allowed_length"],
+                                        "micro_stat": llama_params["micro_stat"],
+                                        "max_predict": llama_params["max_predict"],
+                                        "stop_strings": llama_params["stop_strings"],
+                                        "seed": llama_params["seed"],
+                                        "ignore_eos": llama_params["ignore_eos"],
+                                        "grammar": llama_params["grammar"],
+                                        "chat_template": llama_params["chat_template"],
+                                        "context_size": llama_params["context_size"],
+                                        "flash_attn": llama_params["flash_attn"],
+                                        "main_gpu_index": llama_params["main_gpu_index"],
+                                        "number_of_cpu_threads": llama_params["number_of_cpu_threads"],
+                                        "batch_size": llama_params["batch_size"],
+                                        "physical_batch_size": llama_params["physical_batch_size"],
+                                        "mlock": llama_params["mlock"],
+                                        "n_gpu_layers": llama_params["n_gpu_layers"],
+                                        "cache_type_k": llama_params["cache_type_k"]
+                                    },
+                                    "required": ["type", "repo_path", "filename"],
+                                    "additionalProperties": false
+                                },
+                                {
+                                    "type": "object",
+                                    "title": "LlamaCpp",
+                                    "properties": {
+                                        "type": { "type": "string", "const": "LlamaCpp" },
+                                        "path": {
+                                            "type": "string",
+                                            "description": "Local path to the GGUF model file"
+                                        },
+                                        // all LlamaParameters fields
+                                        "temp": llama_params["temp"],
+                                        "top_p": llama_params["top_p"],
+                                        "top_k": llama_params["top_k"],
+                                        "min_p": llama_params["min_p"],
+                                        "xtc_threshold": llama_params["xtc_threshold"],
+                                        "xtc_probability": llama_params["xtc_probability"],
+                                        "presence_penalty": llama_params["presence_penalty"],
+                                        "frequency_penalty": llama_params["frequency_penalty"],
+                                        "repeat_penalty": llama_params["repeat_penalty"],
+                                        "repeat_last_n": llama_params["repeat_last_n"],
+                                        "dry_multiplier": llama_params["dry_multiplier"],
+                                        "dry_base": llama_params["dry_base"],
+                                        "dry_allowed_length": llama_params["dry_allowed_length"],
+                                        "micro_stat": llama_params["micro_stat"],
+                                        "max_predict": llama_params["max_predict"],
+                                        "stop_strings": llama_params["stop_strings"],
+                                        "seed": llama_params["seed"],
+                                        "ignore_eos": llama_params["ignore_eos"],
+                                        "grammar": llama_params["grammar"],
+                                        "chat_template": llama_params["chat_template"],
+                                        "context_size": llama_params["context_size"],
+                                        "flash_attn": llama_params["flash_attn"],
+                                        "main_gpu_index": llama_params["main_gpu_index"],
+                                        "number_of_cpu_threads": llama_params["number_of_cpu_threads"],
+                                        "batch_size": llama_params["batch_size"],
+                                        "physical_batch_size": llama_params["physical_batch_size"],
+                                        "mlock": llama_params["mlock"],
+                                        "n_gpu_layers": llama_params["n_gpu_layers"],
+                                        "cache_type_k": llama_params["cache_type_k"]
+                                    },
+                                    "required": ["type", "path"],
+                                    "additionalProperties": false
+                                },
+                                {
+                                    "type": "object",
+                                    "title": "OpenRouter",
+                                    "properties": {
+                                        "type": { "type": "string", "const": "OpenRouter" },
+                                        "api_key": {
+                                            "type": "string",
+                                            "description": "OpenRouter API key"
+                                        },
+                                        "model": {
+                                            "type": "string",
+                                            "description": "Model identifier on OpenRouter (e.g. 'anthropic/claude-3.5-sonnet')"
+                                        },
+                                        "site_url": {
+                                            "type": "string",
+                                            "description": "Optional site URL for rankings"
+                                        },
+                                        "site_title": {
+                                            "type": "string",
+                                            "description": "Optional site title for rankings"
+                                        }
+                                    },
+                                    "required": ["type", "api_key", "model"],
+                                    "additionalProperties": false
+                                }
+                            ]
+                        }
+                    },
+                    "required": ["model_name", "system_prompt", "meta"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "remove_model",
+                "description": "Remove a registered model by its name.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "model_name": {
+                            "type": "string",
+                            "description": "Name of the model to remove"
+                        }
+                    },
+                    "required": ["model_name"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_model",
+                "description": "Get the full configuration of a registered model.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "model_name": {
+                            "type": "string",
+                            "description": "Name of the model to retrieve"
+                        }
+                    },
+                    "required": ["model_name"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_models",
+                "description": "List the names of all currently registered models.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                    "additionalProperties": false
+                }
+            }
+        }
+    ]);
+
+    // Safe because tools json is already defined and can't be changed
+    let bytes = serde_json::to_vec(&tools).unwrap();
+
+    Ok(bytes)
 }

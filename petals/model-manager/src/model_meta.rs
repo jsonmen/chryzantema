@@ -27,6 +27,75 @@ pub enum ModelMeta {
         params: OpenRouterParams,
     },
 }
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolCallKind {
+    QwenJson,      // <tool_call>{"name":..., "arguments":...}</tool_call>
+    QwenXmlParams, // <tool_call><function=...><parameter=...></function></tool_call>
+    Mistral,       // [TOOL_CALLS]name[ARGS]{...}
+    DeepSeek,      // <｜tool▁call▁begin｜>...
+    GenericJson,   // any {...} with name/arguments
+    Python,        // name(k=v, ...)
+    None,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(default)]
+pub struct ToolCallFormat {
+    pub kind: ToolCallKind,
+    /// Envelope regex. Group 1 = function name, optional group 2 = raw body
+    /// (only used by XML-parameter kinds). Always use `(?s)`.
+    pub function_regex: Option<String>,
+    /// Only for XML-parameter kinds. Group 1 = key, group 2 = raw value.
+    pub parameter_regex: Option<String>,
+}
+
+impl Default for ToolCallFormat {
+    fn default() -> Self {
+        Self::preset(ToolCallKind::None)
+    }
+}
+
+impl ToolCallFormat {
+    pub fn preset(kind: ToolCallKind) -> Self {
+        match kind {
+            ToolCallKind::QwenXmlParams => Self {
+                kind,
+                function_regex: Some(r"(?s)<function=([\w.\-]+)>\s*(.*?)\s*</function>".into()),
+                parameter_regex: Some(r"(?s)<parameter=([\w.\-]+)>\s*(.*?)\s*</parameter>".into()),
+            },
+            ToolCallKind::QwenJson => Self {
+                kind,
+                function_regex: Some(r"(?s)<tool_call>\s*(\{.*?\})\s*</tool_call>".into()),
+                parameter_regex: None,
+            },
+            ToolCallKind::Mistral => Self {
+                kind,
+                function_regex: Some(r"\[TOOL_CALLS\]\s*([^\s\[]+)\s*\[ARGS\]\s*(\{.*?\})".into()),
+                parameter_regex: None,
+            },
+            ToolCallKind::DeepSeek => Self {
+                kind,
+                function_regex: None, // handled by tokenizer/DSML branch
+                parameter_regex: None,
+            },
+            ToolCallKind::GenericJson => Self {
+                kind,
+                function_regex: None,
+                parameter_regex: None,
+            },
+            ToolCallKind::Python => Self {
+                kind,
+                function_regex: Some(r"(?s)([A-Za-z_][\w.]*)\s*\((.*?)\)".into()),
+                parameter_regex: None,
+            },
+            ToolCallKind::None => Self {
+                kind,
+                function_regex: None,
+                parameter_regex: None,
+            },
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(default)] // This applies defaults to any missing fields during deserialization
@@ -56,6 +125,7 @@ pub struct LlamaParameters {
     pub ignore_eos: bool,
     pub grammar: String,
     pub chat_template: String,
+    pub tool_call: ToolCallFormat,
 
     // --- Local Hardware & Performance ---
     pub context_size: u32,
@@ -93,6 +163,7 @@ impl Default for LlamaParameters {
             ignore_eos: false,
             grammar: String::new(),
             chat_template: String::from("chatml"),
+            tool_call: ToolCallFormat::default(),
             context_size: 2048,
             flash_attn: -1,
             main_gpu_index: 0,

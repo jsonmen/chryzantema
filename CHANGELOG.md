@@ -23,3 +23,12 @@
 #### Removed
 
 * **Dynamic CLI:** Might bring it back eventually, but right now it gets little usage.
+
+**[0.2.1] 2026-10-14**
+
+### Added
+
+* **Petal Manager Events:** Added `add`, `terminate`, `list`, `reload` events for plugin manager
+* **Success Type:** Added Success type for less typing (before should write Message("Success")).
+
+ 

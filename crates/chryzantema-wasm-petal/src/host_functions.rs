@@ -117,3 +117,27 @@ pub(crate) fn read_cache_file_cb(
 
     Ok(())
 }
+
+pub(crate) fn http_request_cb(
+    plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    outputs: &mut [Val],
+    _user_data: UserData<()>,
+) -> Result<(), Error> {
+    let url: String = plugin.memory_get_val(&inputs[0])?;
+
+    let handle = tokio::runtime::Handle::current();
+    let response_body = handle.block_on(async {
+        let response = reqwest::get(&url).await?;
+        if !response.status().is_success() {
+            anyhow::bail!("HTTP request failed. Status: {}", response.status());
+        }
+
+        let body = response.text().await?;
+        Ok::<_, Error>(body)
+    })?;
+
+    plugin.memory_set_val(&mut outputs[0], response_body)?;
+
+    Ok(())
+}

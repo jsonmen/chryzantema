@@ -36,13 +36,20 @@
           ];
         };
 
+        customRustPlatform = pkgs.makeRustPlatform {
+          cargo = rustToolchain;
+          rustc = rustToolchain;
+        };
+
         cuda_nvcc = pkgs.cudaPackages.cuda_nvcc;
         cuda_cudart = pkgs.cudaPackages.cuda_cudart;
         libcublas = pkgs.cudaPackages.libcublas;
 
         cuda_cudart_static = pkgs.lib.getOutput "static" cuda_cudart;
-        cuda_cudart_stub = pkgs.lib.getOutput "stubs" cuda_cudart;
+        cuda_cudart_stubs = pkgs.lib.getOutput "stubs" cuda_cudart;
         libcublas_static = pkgs.lib.getOutput "static" libcublas;
+
+        rustStdenv = pkgs.gcc13Stdenv;
 
         commonEnv = {
           LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
@@ -51,23 +58,38 @@
             "-isystem ${pkgs.llvmPackages.libclang.lib}/lib/clang/${pkgs.llvmPackages.libclang.version}/include"
             "-isystem ${pkgs.stdenv.cc.libc.dev}/include"
           ];
-          RUSTFLAGS = "-L ${cuda_cudart}/lib -L ${cuda_cudart_static}/lib -L ${libcublas}/lib -L ${libcublas_static}/lib -L ${cuda_cudart_stub}/lib/stubs";
-        };
+          RUSTFLAGS = "-L ${cuda_cudart}/lib -L ${cuda_cudart_static}/lib -L ${libcublas}/lib -L ${libcublas_static}/lib -L ${cuda_cudart_stubs}/lib/stubs";
 
-        # Helper builder function for individual workspace packages
+          CMAKE_BUILD_PARALLEL_LEVEL = "1";
+          MAX_JOBS = "1";
+        };
+        getVersion =
+          tomlPath:
+          let
+            cargoToml = builtins.fromTOML (builtins.readFile (toString tomlPath));
+          in
+          cargoToml.package.version or cargoToml.workspace.package.version or "0.0.0-dev";
+
         mkWorkspacePackage =
           pname:
-          pkgs.rustPlatform.buildRustPackage (
+          let
+            # Adjust this path if your crates are in a subdirectory (e.g., ./crates/${pname}/Cargo.toml)
+            crateTomlPath = ./${pname}/Cargo.toml;
+
+            # Use the crate's version if it exists, otherwise fallback to the root workspace version
+            version =
+              if builtins.pathExists crateTomlPath then getVersion crateTomlPath else getVersion ./Cargo.toml;
+          in
+          customRustPlatform.buildRustPackage (
             {
-              inherit pname;
-              version = "0.2.0";
+              inherit pname version; # Dynamically inherited!
               src = ./.;
+              stdenv = rustStdenv;
 
               cargoLock = {
                 lockFile = ./Cargo.lock;
               };
 
-              # Limit both build and test steps strictly to this target binary
               cargoBuildFlags = [
                 "-p"
                 pname
@@ -93,25 +115,84 @@
             // commonEnv
           );
 
+        # Get root version for workspace-wide checks
+        rootVersion = getVersion ./Cargo.toml;
+
       in
       {
-        # --- Packages ---
-        # Access via: nix build .#chz  OR  nix build .#chryzantema
         packages = {
           default = self.packages.${system}.chz;
           chz = mkWorkspacePackage "chz";
           chryzantema = mkWorkspacePackage "chryzantema";
         };
 
-        # --- Apps (run directly via nix run) ---
-        # Usage: nix run .#chz  OR  nix run .#chryzantema
         apps = {
-          chz = flake-utils.lib.mkApp { drv = self.packages.${system}.chz; };
-          chryzantema = flake-utils.lib.mkApp { drv = self.packages.${system}.chryzantema; };
+          chz = (flake-utils.lib.mkApp { drv = self.packages.${system}.chz; }) // {
+            meta = {
+              description = "chz CLI application";
+            };
+          };
+          chryzantema = (flake-utils.lib.mkApp { drv = self.packages.${system}.chryzantema; }) // {
+            meta = {
+              description = "chryzantema CLI application";
+            };
+          };
           default = self.apps.${system}.chz;
         };
 
-        # --- Interactive Dev Shell ---
+        checks = {
+          chz-build = self.packages.${system}.chz;
+          chryzantema-build = self.packages.${system}.chryzantema;
+
+          clippy = customRustPlatform.buildRustPackage (
+            {
+              pname = "workspace-clippy";
+              version = rootVersion;
+              src = ./.;
+              stdenv = rustStdenv;
+              cargoLock = {
+                lockFile = ./Cargo.lock;
+              };
+
+              nativeBuildInputs = [
+                pkgs.pkg-config
+                pkgs.cmake
+                cuda_nvcc
+              ];
+              buildInputs = with pkgs; [
+                openssl
+                llama-cpp
+                cuda_cudart
+                libcublas
+              ];
+
+              doCheck = false;
+
+              buildPhase = ''
+                runHook preBuild
+                # Limit cargo jobs to 1 to prevent ptxas OOM
+                cargo clippy -j 1 --workspace --all-targets -- -D warnings
+                runHook postBuild
+              '';
+              installPhase = "touch $out";
+            }
+            // commonEnv
+          );
+
+          fmt = pkgs.stdenv.mkDerivation (
+            {
+              name = "rust-fmt-check";
+              src = ./.;
+              nativeBuildInputs = [ rustToolchain ];
+              buildPhase = ''
+                cargo fmt --all -- --check
+              '';
+              installPhase = "touch $out";
+            }
+            // commonEnv
+          );
+        };
+
         devShells.default = pkgs.mkShell.override { stdenv = pkgs.clangStdenv; } (
           {
             nativeBuildInputs = [

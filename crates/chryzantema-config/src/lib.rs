@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+pub const CONFIG_FILE_NAME: &'static str = "chryzantema.toml";
 pub static PUBLIC_SERVER_CONFIG: OnceLock<PublicServerConfig> = OnceLock::new();
 static PROJECT_DIRS: OnceLock<Option<ProjectDirs>> = OnceLock::new();
 

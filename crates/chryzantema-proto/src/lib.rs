@@ -13,6 +13,9 @@ mod model_metadata;
 #[cfg(feature = "petal-metadata")]
 mod petal_metadata;
 
+#[cfg(feature = "petal-config")]
+mod petal_config;
+
 #[cfg(feature = "chat-metadata")]
 pub use chat_metadata::{ChatEntry, ChatListItem, ChatMetadata};
 
@@ -33,3 +36,6 @@ pub use model_metadata::{
 
 #[cfg(feature = "petal-metadata")]
 pub use petal_metadata::{EventDescription, PetalMetadata, PropertyDescription};
+
+#[cfg(feature = "petal-config")]
+pub use petal_config::{ConfigValue, PetalConfig, config};

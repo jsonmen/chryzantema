@@ -17,6 +17,8 @@ pub struct ContextManager<'a> {
     tools: Vec<String>,
     function_regex: Option<Regex>,
     parameter_regex: Option<Regex>,
+    tool_allowlist: Option<Vec<String>>,
+    tool_blocklist: Option<Vec<String>>,
 }
 
 impl<'a> ContextManager<'a> {
@@ -25,6 +27,8 @@ impl<'a> ContextManager<'a> {
         chat_template: String,
         function_regex: Option<String>,
         parameter_regex: Option<String>,
+        tool_allowlist: Option<Vec<String>>,
+        tool_blocklist: Option<Vec<String>>,
     ) -> anyhow::Result<Self> {
         let settings = Settings::default();
         let socket = UnixStream::connect(&settings.socket_path).await?;
@@ -42,6 +46,8 @@ impl<'a> ContextManager<'a> {
             tools: Vec::new(),
             function_regex: function_regex.as_deref().map(Regex::new).transpose()?,
             parameter_regex: parameter_regex.as_deref().map(Regex::new).transpose()?,
+            tool_allowlist,
+            tool_blocklist,
         })
     }
 
@@ -55,15 +61,79 @@ impl<'a> ContextManager<'a> {
         send_event(&mut self.writer, &event).await?;
         let response = receive_event(&mut self.reader).await?;
 
-        if let chryzantema_types::Types::Custom(value) = response.payload {
-            if let Some(arr) = value.as_array() {
-                for tool in arr {
-                    self.tools.push(tool.to_string());
-                }
-            }
+        // Pair every advertised tool with its qualified `petal_name::event_name`
+        // so the filters below have something to match against. Tools without a
+        // usable name count as non-matching (they only survive when no filter
+        // is configured at all).
+        let all_tools: Vec<(Option<String>, String)> = match response.payload {
+            chryzantema_types::Types::Custom(value) => match value.as_array() {
+                Some(arr) => arr
+                    .iter()
+                    .map(|tool| {
+                        let name = Self::tool_name(tool);
+
+                        (name, tool.to_string())
+                    })
+                    .collect(),
+                None => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+
+        // Precedence: allowlist > blocklist > no filtering. Patterns that
+        // match nothing are silently skipped.
+        self.tools = match (&self.tool_allowlist, &self.tool_blocklist) {
+            // Allowlist configured: keep only matching tools; the blocklist
+            // is not consulted at all.
+            (Some(allow), _) => all_tools
+                .into_iter()
+                .filter(|(name, _)| {
+                    name.as_deref()
+                        .is_some_and(|n| allow.iter().any(|p| Self::tool_matches(n, p)))
+                })
+                .map(|(_, raw)| raw)
+                .collect(),
+
+            // No allowlist: drop every tool the blocklist matches.
+            (None, Some(block)) => all_tools
+                .into_iter()
+                .filter(|(name, _)| {
+                    !name
+                        .as_deref()
+                        .is_some_and(|n| block.iter().any(|p| Self::tool_matches(n, p)))
+                })
+                .map(|(_, raw)| raw)
+                .collect(),
+
+            // Neither configured: pass everything through untouched.
+            (None, None) => all_tools.into_iter().map(|(_, raw)| raw).collect(),
+        };
+        Ok(())
+    }
+    /// Extracts the qualified tool name (`petal_name::event_name`) from a
+    /// serialized ToolDefinition. Adjust the field name here if your
+    /// ToolDefinition ever serializes it differently.
+    fn tool_name(tool: &serde_json::Value) -> Option<String> {
+        tool.get("function")?
+            .get("name")?
+            .as_str()
+            .map(String::from)
+    }
+
+    /// Pattern semantics (tool names are always `petal_name::event_name`):
+    /// - `petal::event` -> matches exactly that one tool
+    /// - `petal` -> matches every tool of that petal (prefix `petal::`)
+    /// - a bare event name can never match anything: without `::` a pattern
+    /// is always read as a petal name, never as an event name
+    fn tool_matches(tool_name: &str, pattern: &str) -> bool {
+        if tool_name == pattern {
+            return true;
         }
 
-        Ok(())
+        !pattern.contains("::")
+            && tool_name
+                .strip_prefix(pattern)
+                .is_some_and(|rest| rest.starts_with("::"))
     }
     /// Bulk-appends messages to the history without rendering.
     pub fn extend_history(&mut self, messages: impl IntoIterator<Item = ChatMessage>) {
@@ -85,9 +155,9 @@ impl<'a> ContextManager<'a> {
         for (i, m) in self.history.iter().enumerate() {
             let is_last = i + 1 == len;
             let rendered = template.render(context!(
-                role => &m.role,
-                message => &m.message,
-                add_generation_prompt => add_generation_prompt && is_last,
+            role => &m.role,
+            message => &m.message,
+            add_generation_prompt => add_generation_prompt && is_last,
             ))?;
 
             out.push_str(&rendered);
@@ -101,26 +171,23 @@ impl<'a> ContextManager<'a> {
         let mut out = String::new();
 
         if self.history.is_empty() && role != "system" {
-            // Raw (token-free) system content, with tools baked in — stored in history
-            // so it's self-contained and easy to save.
+            // only system prompt and tool definition without special tokens
             let sys_content = template.render(context!(
-                raw => true,
-                role => "system",
-                message => &self.system_prompt,
-                tools => &self.tools,
+            raw => true,
+            role => "system",
+            message => &self.system_prompt,
+            tools => &self.tools,
             ))?;
             self.history.push(ChatMessage {
                 role: "system".into(),
                 message: sys_content,
             });
 
-            // Rendered (with ChatML tokens) system turn — prepended to this
-            // method's return value so the caller gets a complete prompt chunk.
             out.push_str(&template.render(context!(
-                role => "system",
-                message => &self.system_prompt,
-                tools => &self.tools,
-                add_generation_prompt => false,
+            role => "system",
+            message => &self.system_prompt,
+            tools => &self.tools,
+            add_generation_prompt => false,
             ))?);
         }
 
@@ -130,9 +197,9 @@ impl<'a> ContextManager<'a> {
         });
 
         out.push_str(&template.render(context!(
-            role => &role,
-            message => &message,
-            add_generation_prompt => true,
+        role => &role,
+        message => &message,
+        add_generation_prompt => true,
         ))?);
 
         Ok(out)
@@ -183,13 +250,13 @@ impl<'a> ContextManager<'a> {
     ///
     /// Strategy:
     /// - If `function_regex` is present:
-    ///   - 2+ capture groups → group 1 = name, group 2 = body.
-    ///   - 1 capture group   → group 1 = full JSON envelope (name inside).
+    /// - 2+ capture groups → group 1 = name, group 2 = body.
+    /// - 1 capture group → group 1 = full JSON envelope (name inside).
     /// - If `function_regex` is absent → the whole text is treated as JSON.
     ///
     /// Parameter extraction from the body:
     /// - `parameter_regex = Some` → XML-style `<parameter=k>v</parameter>`.
-    /// - `parameter_regex = None`  → body is JSON (envelope or bare args).
+    /// - `parameter_regex = None` → body is JSON (envelope or bare args).
     fn parse_tool_call(
         &self,
         text: &str,

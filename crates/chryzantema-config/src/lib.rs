@@ -1,63 +1,24 @@
-use config::{Config, File};
 use directories::ProjectDirs;
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
-pub fn initialize_environment() -> std::io::Result<()> {
-    let dirs = ProjectDirs::from("org", "jsonmen", "chryzantema").ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "Could not determine project directories",
-        )
-    })?;
+pub static PUBLIC_SERVER_CONFIG: OnceLock<PublicServerConfig> = OnceLock::new();
+static PROJECT_DIRS: OnceLock<Option<ProjectDirs>> = OnceLock::new();
 
-    // 1. Handle Persistent Data Directory (for WASM plugins)
-    let data_dir = dirs.data_dir().join("wasm_plugins");
-    if !data_dir.exists() {
-        fs::create_dir_all(&data_dir)?;
-        println!("Created data directory at: {:?}", data_dir);
-    }
-
-    // 2. Handle Volatile Runtime Directory (for UNIX sockets)
-    // Fallback to temp_dir if runtime_dir is not supported by the OS (e.g., Windows)
-    let runtime_dir = dirs
-        .runtime_dir()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(std::env::temp_dir);
-
-    if !runtime_dir.exists() {
-        fs::create_dir_all(&runtime_dir)?;
-        println!("Created runtime directory at: {:?}", runtime_dir);
-    }
-
-    Ok(())
-}
-pub fn get_socket_path() -> anyhow::Result<PathBuf> {
-    Ok(Settings::default().socket_path)
-}
-pub fn get_cache_dir() -> anyhow::Result<PathBuf> {
-    let dirs = ProjectDirs::from("org", "jsonmen", "chryzantema").ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "Could not determine project directories",
-        )
-    })?;
-    let cache_dir = dirs.cache_dir();
-    if !cache_dir.exists() {
-        fs::create_dir_all(cache_dir)?;
-        println!("Created data directory at: {:?}", cache_dir);
-    }
-    Ok(cache_dir.to_path_buf())
-}
 #[derive(Debug, Deserialize)]
 #[serde(default)]
-pub struct Settings {
+struct ServerConfig {
+    socket_path: PathBuf,
+    wasm_plugins_path: PathBuf,
+}
+pub struct PublicServerConfig {
     pub socket_path: PathBuf,
-    pub wasm_plugins_path: PathBuf,
 }
 
-impl Default for Settings {
+impl Default for ServerConfig {
     fn default() -> Self {
         let dirs = ProjectDirs::from("org", "jsonmen", "chryzantema");
 
@@ -70,7 +31,7 @@ impl Default for Settings {
         let wasm_plugins_path = dirs
             .as_ref()
             .map(|d| d.data_dir().join("wasm_plugins"))
-            .unwrap_or_else(|| std::path::PathBuf::from("./wasm_plugins"));
+            .unwrap_or_else(|| std::env::temp_dir().join("./wasm_plugins"));
 
         Self {
             socket_path,
@@ -79,13 +40,70 @@ impl Default for Settings {
     }
 }
 
-impl Settings {
-    pub fn new() -> anyhow::Result<Self> {
-        let s = Config::builder()
-            .add_source(File::with_name("config").required(false))
-            .build()?;
-
-        s.try_deserialize()
-            .map_err(|e| anyhow::anyhow!("Unable to load config: {e}"))
+#[derive(Debug, Deserialize)]
+pub struct ChryzantemaConfig {
+    #[serde(default)]
+    server: ServerConfig,
+    pub petal: HashMap<String, HashMap<String, config::Value>>,
+}
+impl ChryzantemaConfig {
+    pub fn init_public_server_config(&self) -> anyhow::Result<()> {
+        PUBLIC_SERVER_CONFIG
+            .set(PublicServerConfig {
+                socket_path: self.server.socket_path.clone(),
+            })
+            .map_err(|_| anyhow::anyhow!("Public server config was initialized before"))
     }
+}
+
+fn get_project_dirs() -> anyhow::Result<&'static ProjectDirs> {
+    PROJECT_DIRS
+        .get_or_init(|| ProjectDirs::from("org", "jsonmen", "chryzantema"))
+        .as_ref()
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Failed to determine project directories (is the home directory missing?)"
+            )
+        })
+}
+
+pub fn get_data_dir() -> anyhow::Result<PathBuf> {
+    let dirs = get_project_dirs()?;
+    let data_dir = dirs.data_dir();
+
+    fs::create_dir_all(data_dir)?;
+
+    Ok(data_dir.to_path_buf())
+}
+
+pub fn get_config_dir() -> anyhow::Result<PathBuf> {
+    let dirs = get_project_dirs()?;
+    let config_dir = dirs.config_dir();
+
+    fs::create_dir_all(config_dir)?;
+
+    Ok(config_dir.to_path_buf())
+}
+
+pub fn get_runtime_dir() -> anyhow::Result<PathBuf> {
+    let dirs = PROJECT_DIRS.get_or_init(|| ProjectDirs::from("org", "jsonmen", "chryzantema"));
+
+    let runtime_dir = dirs
+        .as_ref()
+        .and_then(|d| d.runtime_dir())
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::env::temp_dir().join("chryzantema"));
+
+    fs::create_dir_all(&runtime_dir)?;
+
+    Ok(runtime_dir)
+}
+
+pub fn get_cache_dir() -> anyhow::Result<PathBuf> {
+    let dirs = get_project_dirs()?;
+    let cache_dir = dirs.cache_dir();
+
+    fs::create_dir_all(cache_dir)?;
+
+    Ok(cache_dir.to_path_buf())
 }

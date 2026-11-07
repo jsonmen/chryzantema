@@ -129,6 +129,8 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 params.chat_template.clone(),
                 params.tool_call.function_regex.clone(),
                 params.tool_call.parameter_regex.clone(),
+                params.tool_allowlist.clone(),
+                params.tool_blocklist.clone(),
             )
             .await
             {

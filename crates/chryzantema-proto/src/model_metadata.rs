@@ -179,6 +179,8 @@ pub struct LlamaParameters {
     pub grammar: String,
     pub chat_template: String,
     pub tool_call: ToolCallFormat,
+    pub tool_allowlist: Option<Vec<String>>,
+    pub tool_blocklist: Option<Vec<String>>,
 
     // --- Local Hardware & Performance ---
     pub context_size: u32,
@@ -216,6 +218,8 @@ impl Default for LlamaParameters {
             grammar: String::new(),
             chat_template: String::from("chatml"),
             tool_call: ToolCallFormat::default(),
+            tool_allowlist: None,
+            tool_blocklist: None,
             context_size: 2048,
             flash_attn: -1,
             main_gpu_index: 0,

@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chryzantema_proto::PetalMetadata;
+use chryzantema_proto::{PetalConfig, PetalMetadata};
 use chryzantema_traits::DynamicPetal;
 use chryzantema_types::Types;
 use std::collections::HashMap;
@@ -81,5 +81,11 @@ impl<Ctx: Send + Sync + 'static> DynamicPetal for Petal<Ctx> {
 
     async fn metadata(&self) -> PetalMetadata {
         (self.produce_metadata)()
+    }
+    async fn config(&self) -> Option<PetalConfig> {
+        None
+    }
+    async fn apply_config(&mut self, _config: Option<PetalConfig>) -> anyhow::Result<()> {
+        Ok(())
     }
 }

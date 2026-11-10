@@ -2,7 +2,7 @@ use crate::host_functions::{
     download_hf_model_cb, http_request_cb, read_cache_file_cb, write_cache_file_cb,
 };
 use async_trait::async_trait;
-use chryzantema_proto::PetalMetadata;
+use chryzantema_proto::{PetalConfig, PetalMetadata};
 use chryzantema_traits::DynamicPetal;
 use chryzantema_types::Types;
 use extism::{Function, Manifest, Plugin, UserData, Val, ValType, Wasm};
@@ -120,5 +120,11 @@ impl DynamicPetal for WasmPetal {
         .unwrap();
 
         serde_json::from_slice(&metadata_bytes).expect("Failed to parse metadata")
+    }
+    async fn config(&self) -> Option<PetalConfig> {
+        None
+    }
+    async fn apply_config(&mut self, _config: Option<PetalConfig>) -> anyhow::Result<()> {
+        Ok(())
     }
 }

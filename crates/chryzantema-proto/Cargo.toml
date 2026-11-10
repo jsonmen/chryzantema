@@ -12,15 +12,13 @@ communication  = ["event", "dep:tokio", "dep:tracing"]
 event          = ["dep:chryzantema-types"]
 model-metadata = []
 petal-metadata = []
-petal-config = ["dep:config"]
+petal-config = []
 
 [dependencies]
 chryzantema-types = { workspace = true, optional = true }
-chryzantema-proto = { workspace = true}
 anyhow            = "1.0.104"
 serde             = { version = "1.0.229", features = ["derive"] }
 serde_json        = "1.0.151"                                     
 tokio             = { version = "1.53.1", features = ["full"], optional = true }
 tracing           = { version = "0.1.44", optional = true }
 time              = { version = "0.3.55", features = ["serde", "formatting", "parsing"], optional = true }
-config = {version = "0.15.27", optional = true}

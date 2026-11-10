@@ -38,4 +38,4 @@ pub use model_metadata::{
 pub use petal_metadata::{EventDescription, PetalMetadata, PropertyDescription};
 
 #[cfg(feature = "petal-config")]
-pub use petal_config::{ConfigValue, PetalConfig, config};
+pub use petal_config::{ConfigValue, PetalConfig};

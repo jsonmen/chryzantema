@@ -1,10 +1,9 @@
-use chryzantema_proto::CONFIG_FILENAME;
-use serde::{Deserizalize, Serialize};
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, hash_map::Entry};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfigValue {
-    default_value: config::Value,
+    default_value: serde_json::Value,
     description: String,
 }
 
@@ -20,14 +19,14 @@ impl PetalConfig {
         }
     }
 
-    pub fn add_config_value<T: Into<config::ValueKind>>(
+    pub fn add_config_value<T: Into<serde_json::Value>>(
         &mut self,
         name: &str,
         description: &str,
         default_value: T,
     ) -> anyhow::Result<()> {
         let config_value = ConfigValue {
-            default_value: config::Value::new(Some(CONFIG_FILENAME), default_value),
+            default_value: default_value.into(),
             description: description.to_string(),
         };
 

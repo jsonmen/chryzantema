@@ -2,7 +2,7 @@ use minijinja::{Environment, context};
 use regex::Regex;
 use serde_json::Map;
 
-use chryzantema_config::Settings;
+use chryzantema_config::PUBLIC_SERVER_CONFIG;
 use chryzantema_proto::{ChatMessage, Event, receive_event, send_event};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -30,7 +30,9 @@ impl<'a> ContextManager<'a> {
         tool_allowlist: Option<Vec<String>>,
         tool_blocklist: Option<Vec<String>>,
     ) -> anyhow::Result<Self> {
-        let settings = Settings::default();
+        let settings = PUBLIC_SERVER_CONFIG
+            .get()
+            .ok_or(anyhow::anyhow!("Can't get server config in llama-cpp"))?;
         let socket = UnixStream::connect(&settings.socket_path).await?;
         let (reader, writer) = socket.into_split();
 

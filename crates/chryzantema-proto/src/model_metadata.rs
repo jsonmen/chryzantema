@@ -273,8 +273,8 @@ pub struct ModelMetadata {
 
 #[derive(Serialize, Deserialize)]
 pub struct ModelEntry {
-    system_prompt: String,
-    params: ModelParameters,
+    pub system_prompt: String,
+    pub params: ModelParameters,
 }
 
 // ============================================================================

@@ -1,7 +1,7 @@
 mod bootstrap;
 mod utils;
 pub use bootstrap::{initialize_cli, initialize_system};
-use chryzantema_config::Settings;
+use chryzantema_config::{CONFIG_FILENAME, ChryzantemaConfig, get_config_dir};
 use chryzantema_proto::Event;
 use chryzantema_proto::PetalMetadata;
 use chryzantema_traits::{DynamicPetal, PetalCli};
@@ -10,21 +10,39 @@ use chryzantema_wasm_petal::WasmPetal;
 use clap::Command;
 use dashmap::DashMap;
 use std::collections::HashMap;
-pub use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 pub(crate) use utils::fetch_wasm_petals;
 
 /// Manages active petals and their background worker tasks.
-#[derive(Default)]
 pub struct PetalManager {
-    pub config: Settings,
+    pub config: ChryzantemaConfig,
     // Channels used to send events to each petal's background worker
     pub petal_senders: Arc<DashMap<String, mpsc::Sender<(Event, oneshot::Sender<Types>)>>>,
     pub petals_metadata: Arc<DashMap<String, PetalMetadata>>,
 }
 
 impl PetalManager {
+    pub fn new() -> Self {
+        let mut config_file = PathBuf::new();
+        config_file.push(get_config_dir().unwrap());
+        config_file.push(CONFIG_FILENAME);
+        let settings = config::Config::builder()
+            .add_source::<config::File<config::FileSourceFile, config::FileFormat>>(
+                config_file.into(),
+            )
+            .add_source(config::Environment::with_prefix("CHRYZANTEMA"))
+            .build()
+            .unwrap();
+        let config: ChryzantemaConfig = settings.try_deserialize().unwrap();
+
+        Self {
+            config,
+            petal_senders: Arc::new(DashMap::new()),
+            petals_metadata: Arc::new(DashMap::new()),
+        }
+    }
     /// Registers PetalManager as a petal
     pub async fn register_pm_petal(self: Arc<Self>) {
         let (tx, mut rx) = mpsc::channel::<(Event, oneshot::Sender<Types>)>(32);

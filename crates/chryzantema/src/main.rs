@@ -1,5 +1,5 @@
 mod petals;
-use chryzantema_config::Settings;
+use chryzantema_config::get_socket_path;
 use chryzantema_core::run_server;
 use chryzantema_pm::initialize_system;
 use chryzantema_proto::{Event, receive_event, send_event};
@@ -192,18 +192,18 @@ async fn main() -> anyhow::Result<()> {
         .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
         .init();
     let matches = build_cli().get_matches();
-    let config = Settings::default();
+    let socket_path = get_socket_path()?;
 
     match matches.subcommand() {
         Some(("send", sub_m)) => {
             // One-off connection variant
-            let stream = UnixStream::connect(config.socket_path).await?;
+            let stream = UnixStream::connect(socket_path).await?;
             let (mut reader, mut writer) = split(stream);
             handle_send(sub_m, &mut writer, &mut reader).await?;
         }
         Some(("repl", _)) => {
             // Persistent connection variant
-            run_repl(config.socket_path).await?;
+            run_repl(socket_path).await?;
         }
         Some((_, _)) => unreachable!(),
         None => {
@@ -211,7 +211,7 @@ async fn main() -> anyhow::Result<()> {
             let pm = initialize_system().await;
             let arc_pm = Arc::new(pm);
             Arc::clone(&arc_pm).register_pm_petal().await;
-            run_server(config.socket_path, arc_pm).await?;
+            run_server(socket_path, arc_pm).await?;
         }
     }
 

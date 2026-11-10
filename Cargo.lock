@@ -504,6 +504,7 @@ dependencies = [
  "chryzantema-types",
  "chryzantema-wasm-petal",
  "clap",
+ "config",
  "dashmap",
  "serde_json",
  "tokio",
@@ -515,8 +516,6 @@ version = "0.2.1"
 dependencies = [
  "anyhow",
  "chryzantema-types",
- "config",
- "dashmap",
  "serde",
  "serde_json",
  "time",

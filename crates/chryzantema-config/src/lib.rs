@@ -5,15 +5,15 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-pub const CONFIG_FILE_NAME: &'static str = "chryzantema.toml";
+pub const CONFIG_FILENAME: &'static str = "chryzantema.toml";
 pub static PUBLIC_SERVER_CONFIG: OnceLock<PublicServerConfig> = OnceLock::new();
 static PROJECT_DIRS: OnceLock<Option<ProjectDirs>> = OnceLock::new();
 
 #[derive(Debug, Deserialize)]
 #[serde(default)]
-struct ServerConfig {
-    socket_path: PathBuf,
-    wasm_plugins_path: PathBuf,
+pub struct ServerConfig {
+    pub socket_path: PathBuf,
+    pub wasm_plugins_path: PathBuf,
 }
 pub struct PublicServerConfig {
     pub socket_path: PathBuf,
@@ -44,7 +44,7 @@ impl Default for ServerConfig {
 #[derive(Debug, Deserialize)]
 pub struct ChryzantemaConfig {
     #[serde(default)]
-    server: ServerConfig,
+    pub server: ServerConfig,
     pub petal: HashMap<String, HashMap<String, config::Value>>,
 }
 impl ChryzantemaConfig {
@@ -107,4 +107,22 @@ pub fn get_cache_dir() -> anyhow::Result<PathBuf> {
     fs::create_dir_all(cache_dir)?;
 
     Ok(cache_dir.to_path_buf())
+}
+
+pub fn get_config_file() -> anyhow::Result<PathBuf> {
+    let mut config_file = PathBuf::new();
+    config_file.push(get_config_dir().unwrap());
+    config_file.push(CONFIG_FILENAME);
+    Ok(config_file)
+}
+
+pub fn get_socket_path() -> anyhow::Result<PathBuf> {
+    let config_file = get_config_file()?;
+    let settings = config::Config::builder()
+        .add_source::<config::File<config::FileSourceFile, config::FileFormat>>(config_file.into())
+        .add_source(config::Environment::with_prefix("CHRYZANTEMA"))
+        .build()
+        .unwrap();
+    let config: ChryzantemaConfig = settings.try_deserialize().unwrap();
+    Ok(config.server.socket_path)
 }

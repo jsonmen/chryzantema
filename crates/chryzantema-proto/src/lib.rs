@@ -34,8 +34,8 @@ pub use model_metadata::{
     ToolCallFormat, ToolCallKind,
 };
 
+#[cfg(feature = "petal-config")]
+pub use petal_config::{ConfigValue, PetalConfig, ResolvedConfig};
+
 #[cfg(feature = "petal-metadata")]
 pub use petal_metadata::{EventDescription, PetalMetadata, PropertyDescription};
-
-#[cfg(feature = "petal-config")]
-pub use petal_config::{ConfigValue, PetalConfig};

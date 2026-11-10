@@ -464,9 +464,11 @@ name = "chryzantema-config"
 version = "0.2.1"
 dependencies = [
  "anyhow",
+ "chryzantema-proto",
  "config",
  "directories",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

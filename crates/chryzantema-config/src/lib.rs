@@ -1,3 +1,4 @@
+use chryzantema_proto::{PetalConfig, ResolvedConfig};
 use directories::ProjectDirs;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -45,7 +46,7 @@ impl Default for ServerConfig {
 pub struct ChryzantemaConfig {
     #[serde(default)]
     pub server: ServerConfig,
-    pub petal: HashMap<String, HashMap<String, config::Value>>,
+    pub petal: HashMap<String, HashMap<String, serde_json::Value>>,
 }
 impl ChryzantemaConfig {
     pub fn init_public_server_config(&self) -> anyhow::Result<()> {
@@ -54,6 +55,34 @@ impl ChryzantemaConfig {
                 socket_path: self.server.socket_path.clone(),
             })
             .map_err(|_| anyhow::anyhow!("Public server config was initialized before"))
+    }
+
+    /// Resolves a single plugin/petal configuration by consuming its default schema (if present)
+    /// and merging any user-provided settings from `chryzantema.toml`.
+    pub fn resolve_config(
+        &self,
+        name: &str,
+        default_config: Option<PetalConfig>,
+    ) -> Option<ResolvedConfig> {
+        // If there is no default config for this plugin, return None
+        let default_petal = default_config?;
+
+        // Consume the default config's values directly (no cloning needed)
+        let mut resolved_values = HashMap::new();
+        for (key, config_val) in default_petal.config_values {
+            resolved_values.insert(key, config_val.default_value);
+        }
+
+        // Override with user-provided settings if they exist for this petal
+        if let Some(user_settings) = self.petal.get(name) {
+            for (key, user_val) in user_settings {
+                resolved_values.insert(key.clone(), user_val.clone());
+            }
+        }
+
+        Some(ResolvedConfig {
+            values: resolved_values,
+        })
     }
 }
 

@@ -2,7 +2,9 @@
 
 use crate::ContextManager;
 use anyhow::Context;
-use chryzantema_proto::{ChatMessage, LlamaParameters};
+use async_trait::async_trait;
+use chryzantema_petal::PetalContext;
+use chryzantema_proto::{ChatMessage, LlamaParameters, ResolvedConfig};
 use llama_cpp_2::{
     LogOptions,
     context::{LlamaContext, params::LlamaContextParams},
@@ -259,5 +261,11 @@ impl LlamaCppContext {
         } else {
             anyhow::bail!("No session created")
         }
+    }
+}
+#[async_trait]
+impl PetalContext for LlamaCppContext {
+    async fn apply_config(&mut self, _config: Option<ResolvedConfig>) -> anyhow::Result<()> {
+        Ok(())
     }
 }

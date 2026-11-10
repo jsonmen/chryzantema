@@ -1,15 +1,29 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::collections::{HashMap, hash_map::Entry};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfigValue {
-    default_value: serde_json::Value,
-    description: String,
+    pub default_value: serde_json::Value,
+    pub description: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PetalConfig {
     pub config_values: HashMap<String, ConfigValue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResolvedConfig {
+    pub values: HashMap<String, serde_json::Value>,
+}
+impl ResolvedConfig {
+    pub fn to_wasm_config(&self) -> BTreeMap<String, String> {
+        self.values
+            .iter()
+            .map(|(k, v)| (k.clone(), serde_json::to_string(v).unwrap_or_default()))
+            .collect()
+    }
 }
 
 impl PetalConfig {

@@ -2,20 +2,27 @@ use crate::host_functions::{
     download_hf_model_cb, http_request_cb, read_cache_file_cb, write_cache_file_cb,
 };
 use async_trait::async_trait;
-use chryzantema_proto::{PetalConfig, PetalMetadata};
+use chryzantema_proto::{PetalConfig, PetalMetadata, ResolvedConfig};
 use chryzantema_traits::DynamicPetal;
 use chryzantema_types::Types;
 use extism::{Function, Manifest, Plugin, UserData, Val, ValType, Wasm};
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub struct WasmPetal {
     name: String,
+    wasm_path: PathBuf,
     petal: Arc<Mutex<Plugin>>,
 }
 
 impl WasmPetal {
-    pub fn new<P: AsRef<Path>>(name: &str, wasm_path: P) -> anyhow::Result<Self> {
+    // Helper function to build the fully-featured plugin with extra configurations
+    fn build_fully_initialized_plugin<P: AsRef<Path>>(
+        wasm_path: P,
+        name: &str,
+        extra_config: BTreeMap<String, String>,
+    ) -> anyhow::Result<Plugin> {
         let download_hf_model = Function::new(
             "download_hf_model",
             vec![ValType::I64, ValType::I64],
@@ -70,7 +77,13 @@ impl WasmPetal {
 
         let mut manifest = Manifest::new([Wasm::file(wasm_path)]);
         manifest.config.insert("name".to_string(), name.to_string());
-        let plugin = Plugin::new(
+
+        // Merge user-provided or resolved configurations
+        for (k, v) in extra_config {
+            manifest.config.insert(k, v);
+        }
+
+        Plugin::new(
             manifest,
             [
                 host_http_get,
@@ -80,9 +93,19 @@ impl WasmPetal {
                 http_request,
             ],
             false,
-        )?;
+        )
+    }
+
+    pub fn new<P: AsRef<Path>>(name: &str, wasm_path: P) -> anyhow::Result<Self> {
+        // Minimal initialization to preserve resources initially
+        let mut manifest = Manifest::new([Wasm::file(&wasm_path)]);
+        manifest.config.insert("name".to_string(), name.to_string());
+
+        let plugin = Plugin::new(manifest, [], false)?;
+
         Ok(Self {
             name: name.to_string(),
+            wasm_path: wasm_path.as_ref().to_path_buf(),
             petal: Arc::new(Mutex::new(plugin)),
         })
     }
@@ -121,10 +144,43 @@ impl DynamicPetal for WasmPetal {
 
         serde_json::from_slice(&metadata_bytes).expect("Failed to parse metadata")
     }
+
     async fn config(&self) -> Option<PetalConfig> {
-        None
+        let plugin_clone = Arc::clone(&self.petal);
+
+        let bytes = tokio::task::spawn_blocking(move || {
+            plugin_clone
+                .lock()
+                .unwrap()
+                .call::<&[u8], Vec<u8>>("config", &[])
+                .ok()
+        })
+        .await
+        .ok()
+        .flatten()?;
+
+        serde_json::from_slice(&bytes).ok()
     }
-    async fn apply_config(&mut self, _config: Option<PetalConfig>) -> anyhow::Result<()> {
+
+    async fn apply_config(&mut self, config: Option<ResolvedConfig>) -> anyhow::Result<()> {
+        let wasm_config = match config {
+            Some(conf) => conf.to_wasm_config(),
+            None => BTreeMap::new(),
+        };
+
+        let wasm_path = self.wasm_path.clone();
+        let name = self.name.clone();
+
+        // Fully initialize the plugin with host functions and the merged configuration
+        let new_plugin = tokio::task::spawn_blocking(move || {
+            Self::build_fully_initialized_plugin(wasm_path, &name, wasm_config)
+        })
+        .await??;
+
+        // Swap the lightweight instance with the fully-loaded one
+        let mut plugin_lock = self.petal.lock().unwrap();
+        *plugin_lock = new_plugin;
+
         Ok(())
     }
 }

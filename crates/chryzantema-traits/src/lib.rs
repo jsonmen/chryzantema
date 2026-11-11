@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chryzantema_proto::{Event, PetalMetadata};
+use chryzantema_proto::{Event, PetalConfig, PetalMetadata, ResolvedConfig};
 use chryzantema_types::Types;
 
 #[async_trait]
@@ -8,6 +8,8 @@ pub trait DynamicPetal: Send + Sync + 'static {
 
     async fn dispatch_event(&self, event_name: &str, payload: Types) -> anyhow::Result<Types>;
     async fn metadata(&self) -> PetalMetadata;
+    async fn config(&self) -> Option<PetalConfig>;
+    async fn apply_config(&mut self, config: Option<ResolvedConfig>) -> anyhow::Result<()>;
 }
 
 #[deprecated]

@@ -12,6 +12,7 @@ communication  = ["event", "dep:tokio", "dep:tracing"]
 event          = ["dep:chryzantema-types"]
 model-metadata = []
 petal-metadata = []
+petal-config = []
 
 [dependencies]
 chryzantema-types = { workspace = true, optional = true }

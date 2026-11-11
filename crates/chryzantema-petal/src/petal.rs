@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chryzantema_proto::PetalMetadata;
+use chryzantema_proto::{PetalConfig, PetalMetadata, ResolvedConfig};
 use chryzantema_traits::DynamicPetal;
 use chryzantema_types::Types;
 use std::collections::HashMap;
@@ -12,7 +12,12 @@ pub type AsyncEventCallback<Ctx> = Box<
         + Sync,
 >;
 
-pub struct Petal<Ctx> {
+#[async_trait]
+pub trait PetalContext {
+    async fn apply_config(&mut self, config: Option<ResolvedConfig>) -> anyhow::Result<()>;
+}
+
+pub struct Petal<Ctx: PetalContext> {
     pub name: String,
     pub context: Ctx,
     pub events: HashMap<String, AsyncEventCallback<Ctx>>,
@@ -20,7 +25,7 @@ pub struct Petal<Ctx> {
     pub produce_metadata: Box<dyn Fn() -> PetalMetadata + Send + Sync + 'static>,
 }
 
-impl<Ctx> Petal<Ctx> {
+impl<Ctx: PetalContext> Petal<Ctx> {
     /// Creates a new Petal with a static metadata value.
     /// Note: `PetalMetadata` must implement `Clone` because the metadata
     /// may be requested multiple times via the `metadata(&self)` method.
@@ -64,7 +69,7 @@ impl<Ctx> Petal<Ctx> {
 }
 
 #[async_trait]
-impl<Ctx: Send + Sync + 'static> DynamicPetal for Petal<Ctx> {
+impl<Ctx: PetalContext + Send + Sync + 'static> DynamicPetal for Petal<Ctx> {
     fn name(&self) -> &str {
         &self.name
     }
@@ -81,5 +86,11 @@ impl<Ctx: Send + Sync + 'static> DynamicPetal for Petal<Ctx> {
 
     async fn metadata(&self) -> PetalMetadata {
         (self.produce_metadata)()
+    }
+    async fn config(&self) -> Option<PetalConfig> {
+        None
+    }
+    async fn apply_config(&mut self, config: Option<ResolvedConfig>) -> anyhow::Result<()> {
+        self.context.apply_config(config).await
     }
 }

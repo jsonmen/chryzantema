@@ -1,0 +1,19 @@
+[package]
+name = "test-config"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Internal workspace dependencies
+chryzantema-types.workspace = true
+chryzantema-proto = { workspace = true, features = ["petal-config"] }
+
+# External third-party dependencies
+extism-pdk = "1.4.1"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+anyhow = "1.0.103"
+

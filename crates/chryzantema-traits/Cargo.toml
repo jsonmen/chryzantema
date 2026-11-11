@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 # Internal workspace dependencies
 chryzantema-types.workspace = true
-chryzantema-proto = {workspace = true, features = ["event", "petal-metadata"]}
+chryzantema-proto = {workspace = true, features = ["event", "petal-metadata", "petal-config"]}
 
 # External third-party dependencies
 anyhow = "1.0.104"

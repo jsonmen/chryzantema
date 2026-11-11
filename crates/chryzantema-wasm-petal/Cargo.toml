@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 # Internal workspace dependencies
 chryzantema-config.workspace = true
-chryzantema-proto.workspace = true
+chryzantema-proto = {workspace = true, features = ["petal-config", "petal-metadata"]}
 chryzantema-traits.workspace = true
 chryzantema-types.workspace = true
 

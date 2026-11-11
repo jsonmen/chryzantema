@@ -26,9 +26,24 @@
 
 **[0.2.1] 2026-10-14**
 
-### Added
+#### Added
 
 * **Petal Manager Events:** Added `add`, `terminate`, `list`, `reload` events for plugin manager
 * **Success Type:** Added Success type for less typing (before should write Message("Success")).
 
- 
+**[0.3.0] 2026-11-11**
+
+#### Added
+
+* **Configuration Management & Two-Phase Initialization:** Introduced the `chryzantema-config` schema and robust environment directory resolvers (`get_config_dir`, `get_data_dir`, `get_runtime_dir`, `get_cache_dir`). Implemented a two-phase plugin loading mechanism (`config` and `apply_config` methods) that fetches default petal schemas and resolves user settings from `chryzantema.toml`.
+* **Template-Driven Tool Calling & `ContextManager` (`llama-cpp`):** Replaced legacy tool handling with `minijinja`-powered chat templating and flexible regex parsing. Added built-in regex presets for Qwen, Mistral, Llama, DeepSeek, and Gemma, support for multiple tool calls per turn, and incremental multi-turn template optimization.
+* **Tool Allowlist & Blocklist Filtering:** Added granular tool filtering supporting both explicit identifiers (`petal_name::event_name`) and whole-petal wildcards (`petal_name`).
+* **New Petals & Host Functions:**
+    * **`search` Petal:** Enables web search capabilities by querying a local SearXNG instance.
+    * **`scrape` Petal:** Fetches web pages via the new `http_request` host function and parses HTML into clean Markdown using `html2text`.
+    * **`test-config` Petal:** Sample configuration plugin demonstrating schema declaration via the `configuration!` macro.
+    * **`kernel-info` Petal:** Test plugin designed to intentionally panic for verifying core panic recovery handling.
+* **Centralized Protocol Metadata:** Relocated and consolidated chat and model metadata structures into `chryzantema-proto` under dedicated feature flags (`chat-metadata`, `chat-message`, `model-metadata`, `petal-metadata`, `petal-config`).
+* **Expanded Property Descriptions:** Added `one_of`, `title`, and `const_value` fields to `PropertyDescription` for robust LLM tool schema definitions.
+* **Petal Manager Events & Inspection:** Added `metadata`, `list_tools_full`, and `get_tool` events to `PetalManager` for comprehensive runtime inspection.
+* **Stability & Performance Fixes:** Resolved `Insufficient Space` batch allocation crashes in `llama-cpp` by initializing `LlamaBatch` with `params.batch_size`

@@ -59,9 +59,12 @@
             "-isystem ${pkgs.stdenv.cc.libc.dev}/include"
           ];
           RUSTFLAGS = "-L ${cuda_cudart}/lib -L ${cuda_cudart_static}/lib -L ${libcublas}/lib -L ${libcublas_static}/lib -L ${cuda_cudart_stubs}/lib/stubs";
+          RUST_MIN_STACK = "33554432";
 
           CMAKE_BUILD_PARALLEL_LEVEL = "1";
           MAX_JOBS = "1";
+
+          LLAMA_CPP_SYS_2_CMAKE_ARGS = "-DCMAKE_BUILD_PARALLEL_LEVEL=1";
         };
         getVersion =
           tomlPath:
@@ -73,10 +76,8 @@
         mkWorkspacePackage =
           pname:
           let
-            # Adjust this path if your crates are in a subdirectory (e.g., ./crates/${pname}/Cargo.toml)
             crateTomlPath = ./${pname}/Cargo.toml;
 
-            # Use the crate's version if it exists, otherwise fallback to the root workspace version
             version =
               if builtins.pathExists crateTomlPath then getVersion crateTomlPath else getVersion ./Cargo.toml;
           in
@@ -107,7 +108,6 @@
 
               buildInputs = with pkgs; [
                 openssl
-                llama-cpp
                 cuda_cudart
                 libcublas
               ];
@@ -170,7 +170,6 @@
 
               buildPhase = ''
                 runHook preBuild
-                # Limit cargo jobs to 1 to prevent ptxas OOM
                 cargo clippy -j 1 --workspace --all-targets -- -D warnings
                 runHook postBuild
               '';

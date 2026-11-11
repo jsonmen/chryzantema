@@ -18,11 +18,9 @@ pub struct WasmPetal {
 
 impl WasmPetal {
     // Helper function to build the fully-featured plugin with extra configurations
-    fn build_fully_initialized_plugin<P: AsRef<Path>>(
-        wasm_path: P,
-        name: &str,
-        extra_config: BTreeMap<String, String>,
-    ) -> anyhow::Result<Plugin> {
+    fn host_functions() -> Vec<Function> {
+        let mut functions = Vec::with_capacity(5);
+
         let download_hf_model = Function::new(
             "download_hf_model",
             vec![ValType::I64, ValType::I64],
@@ -30,6 +28,8 @@ impl WasmPetal {
             UserData::new(()),
             download_hf_model_cb,
         );
+        functions.push(download_hf_model);
+
         let read_cache_file = Function::new(
             "read_cache_file",
             vec![ValType::I64],
@@ -37,6 +37,8 @@ impl WasmPetal {
             UserData::new(()),
             read_cache_file_cb,
         );
+        functions.push(read_cache_file);
+
         let write_cache_file = Function::new(
             "write_cache_file",
             vec![ValType::I64, ValType::I64],
@@ -44,6 +46,8 @@ impl WasmPetal {
             UserData::new(()),
             write_cache_file_cb,
         );
+        functions.push(write_cache_file);
+
         let http_request = Function::new(
             "http_request",
             vec![ValType::I64],
@@ -51,6 +55,8 @@ impl WasmPetal {
             UserData::new(()),
             http_request_cb,
         );
+        functions.push(http_request);
+
         let host_http_get = Function::new(
             "host_http_get",
             vec![],
@@ -74,7 +80,15 @@ impl WasmPetal {
                 Ok(())
             },
         );
+        functions.push(host_http_get);
 
+        functions
+    }
+    fn build_fully_initialized_plugin<P: AsRef<Path>>(
+        wasm_path: P,
+        name: &str,
+        extra_config: BTreeMap<String, String>,
+    ) -> anyhow::Result<Plugin> {
         let mut manifest = Manifest::new([Wasm::file(wasm_path)]);
         manifest.config.insert("name".to_string(), name.to_string());
 
@@ -82,18 +96,9 @@ impl WasmPetal {
         for (k, v) in extra_config {
             manifest.config.insert(k, v);
         }
+        let host_funcs = Self::host_functions();
 
-        Plugin::new(
-            manifest,
-            [
-                host_http_get,
-                download_hf_model,
-                read_cache_file,
-                write_cache_file,
-                http_request,
-            ],
-            false,
-        )
+        Plugin::new(manifest, host_funcs, false)
     }
 
     pub fn new<P: AsRef<Path>>(name: &str, wasm_path: P) -> anyhow::Result<Self> {
@@ -101,7 +106,8 @@ impl WasmPetal {
         let mut manifest = Manifest::new([Wasm::file(&wasm_path)]);
         manifest.config.insert("name".to_string(), name.to_string());
 
-        let plugin = Plugin::new(manifest, [], false)?;
+        let host_funcs = Self::host_functions();
+        let plugin = Plugin::new(manifest, host_funcs, false)?;
 
         Ok(Self {
             name: name.to_string(),

@@ -22,18 +22,14 @@ pub struct PublicServerConfig {
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        let dirs = ProjectDirs::from("org", "jsonmen", "chryzantema");
-
-        let socket_path = dirs
-            .as_ref()
-            .and_then(|d| d.runtime_dir())
-            .map(|p| p.join("chryzantema.sock"))
-            .unwrap_or_else(|| std::env::temp_dir().join("chryzantema.sock"));
-
-        let wasm_plugins_path = dirs
-            .as_ref()
-            .map(|d| d.data_dir().join("wasm_plugins"))
-            .unwrap_or_else(|| std::env::temp_dir().join("./wasm_plugins"));
+        let socket_path = get_runtime_dir()
+            .map_or(std::env::temp_dir().join("chryzantema.sock"), |p| {
+                p.join("chryzantema.sock")
+            });
+        let wasm_plugins_path = get_data_dir()
+            .map_or(std::env::temp_dir().join("wasm_plugins"), |p| {
+                p.join("wasm_plugins")
+            });
 
         Self {
             socket_path,

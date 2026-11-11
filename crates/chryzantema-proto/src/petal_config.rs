@@ -57,7 +57,7 @@ impl PetalConfig {
 }
 
 #[macro_export]
-macro_rules! config {
+macro_rules! configuration {
     () => {
         None
     };

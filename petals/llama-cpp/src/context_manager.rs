@@ -33,6 +33,7 @@ impl<'a> ContextManager<'a> {
         let settings = PUBLIC_SERVER_CONFIG
             .get()
             .ok_or(anyhow::anyhow!("Can't get server config in llama-cpp"))?;
+
         let socket = UnixStream::connect(&settings.socket_path).await?;
         let (reader, writer) = socket.into_split();
 

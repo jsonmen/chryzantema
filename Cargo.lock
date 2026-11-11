@@ -480,6 +480,7 @@ dependencies = [
  "chryzantema-proto",
  "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -510,6 +511,7 @@ dependencies = [
  "dashmap",
  "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -4511,6 +4513,18 @@ dependencies = [
  "wezterm-dynamic",
  "wezterm-input-types",
  "winapi",
+]
+
+[[package]]
+name = "test-config"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
+ "chryzantema-proto",
+ "chryzantema-types",
+ "extism-pdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

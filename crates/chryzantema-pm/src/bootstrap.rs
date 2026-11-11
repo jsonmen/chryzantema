@@ -30,7 +30,6 @@ pub async fn initialize_system() -> PetalManager {
         // Register it directly into the manager
         pm.register_petal(trait_object).await;
     }
-
     pm
 }
 

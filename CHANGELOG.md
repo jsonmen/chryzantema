@@ -47,3 +47,11 @@
 * **Expanded Property Descriptions:** Added `one_of`, `title`, and `const_value` fields to `PropertyDescription` for robust LLM tool schema definitions.
 * **Petal Manager Events & Inspection:** Added `metadata`, `list_tools_full`, and `get_tool` events to `PetalManager` for comprehensive runtime inspection.
 * **Stability & Performance Fixes:** Resolved `Insufficient Space` batch allocation crashes in `llama-cpp` by initializing `LlamaBatch` with `params.batch_size`
+
+**[0.3.1] 2026-11-11**
+
+#### Fixes
+* **Model Metadata:** Updated model metadata with tool call format, tool allowlist, tool block list
+* **Public Server Config initialization:** Fixed Public Server Config initialization (previously wasn't initialized at all)
+
+

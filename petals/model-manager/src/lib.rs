@@ -316,6 +316,37 @@ pub fn metadata() -> FnResult<Vec<u8>> {
             "type": "string",
             "description": "Chat template name (default: \"chatml\")"
         },
+        "tool_call": {
+            "description": "Tool calling configuration format or preset name (e.g. 'qwenjson', 'mistral', 'python', 'none')",
+            "oneOf": [
+                {
+                    "type": "string",
+                    "enum": ["qwenjson", "qwenxmlparams", "mistral", "deepseek", "genericjson", "python", "none"]
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "kind": {
+                            "type": "string",
+                            "enum": ["QwenJson", "QwenXmlParams", "Mistral", "DeepSeek", "GenericJson", "Python", "None"]
+                        },
+                        "function_regex": { "type": "string" },
+                        "parameter_regex": { "type": "string" }
+                    },
+                    "additionalProperties": false
+                }
+            ]
+        },
+        "tool_allowlist": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Optional list of allowed tool names"
+        },
+        "tool_blocklist": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Optional list of blocked tool names"
+        },
         "context_size": {
             "type": "integer",
             "description": "Context window size (default: 2048)"
@@ -351,6 +382,10 @@ pub fn metadata() -> FnResult<Vec<u8>> {
         "cache_type_k": {
             "type": "string",
             "description": "KV cache type for K (default: \"f16\")"
+        },
+        "cache_type_v": {
+            "type": "string",
+            "description": "KV cache type for V (default: \"f16\")"
         }
     });
 
@@ -371,7 +406,7 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                             "type": "string",
                             "description": "Default system prompt for this model"
                         },
-                        "meta": {
+                        "params": {
                             "description": "Model backend configuration. Discriminated by the 'type' field.",
                             "oneOf": [
                                 {
@@ -408,6 +443,9 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                                         "ignore_eos": llama_params["ignore_eos"],
                                         "grammar": llama_params["grammar"],
                                         "chat_template": llama_params["chat_template"],
+                                        "tool_call": llama_params["tool_call"],
+                                        "tool_allowlist": llama_params["tool_allowlist"],
+                                        "tool_blocklist": llama_params["tool_blocklist"],
                                         "context_size": llama_params["context_size"],
                                         "flash_attn": llama_params["flash_attn"],
                                         "main_gpu_index": llama_params["main_gpu_index"],
@@ -416,7 +454,8 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                                         "physical_batch_size": llama_params["physical_batch_size"],
                                         "mlock": llama_params["mlock"],
                                         "n_gpu_layers": llama_params["n_gpu_layers"],
-                                        "cache_type_k": llama_params["cache_type_k"]
+                                        "cache_type_k": llama_params["cache_type_k"],
+                                        "cache_type_v": llama_params["cache_type_v"]
                                     },
                                     "required": ["type", "repo_path", "filename"],
                                     "additionalProperties": false
@@ -451,6 +490,9 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                                         "ignore_eos": llama_params["ignore_eos"],
                                         "grammar": llama_params["grammar"],
                                         "chat_template": llama_params["chat_template"],
+                                        "tool_call": llama_params["tool_call"],
+                                        "tool_allowlist": llama_params["tool_allowlist"],
+                                        "tool_blocklist": llama_params["tool_blocklist"],
                                         "context_size": llama_params["context_size"],
                                         "flash_attn": llama_params["flash_attn"],
                                         "main_gpu_index": llama_params["main_gpu_index"],
@@ -459,7 +501,8 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                                         "physical_batch_size": llama_params["physical_batch_size"],
                                         "mlock": llama_params["mlock"],
                                         "n_gpu_layers": llama_params["n_gpu_layers"],
-                                        "cache_type_k": llama_params["cache_type_k"]
+                                        "cache_type_k": llama_params["cache_type_k"],
+                                        "cache_type_v": llama_params["cache_type_v"]
                                     },
                                     "required": ["type", "path"],
                                     "additionalProperties": false
@@ -492,7 +535,7 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                             ]
                         }
                     },
-                    "required": ["model_name", "system_prompt", "meta"],
+                    "required": ["model_name", "system_prompt", "params"],
                     "additionalProperties": false
                 }
             }
@@ -548,8 +591,6 @@ pub fn metadata() -> FnResult<Vec<u8>> {
         }
     ]);
 
-    // Safe because tools json is already defined and can't be changed
     let bytes = serde_json::to_vec(&tools).unwrap();
-
     Ok(bytes)
 }

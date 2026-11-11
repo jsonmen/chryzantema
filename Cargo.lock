@@ -416,7 +416,7 @@ checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
 
 [[package]]
 name = "chat-manager"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chryzantema-proto",
@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chryzantema-config",
@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-config"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chryzantema-proto",
@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chryzantema-pm",
@@ -485,7 +485,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-petal"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-pm"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chryzantema-config",
@@ -516,7 +516,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-proto"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chryzantema-types",
@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-traits"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-types"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "extism-pdk",
  "serde",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-wasm-petal"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2377,7 +2377,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-info"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chryzantema-types",
@@ -2496,7 +2496,7 @@ checksum = "11d3d7f243d5c5a8b9bb5d6dd2b1602c0cb0b9db1621bafc7ed66e35ff9fe092"
 
 [[package]]
 name = "llama-cpp"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2718,7 +2718,7 @@ dependencies = [
 
 [[package]]
 name = "model-manager"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chryzantema-proto",
@@ -3986,7 +3986,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scrape"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chryzantema-types",
@@ -3998,7 +3998,7 @@ dependencies = [
 
 [[package]]
 name = "search"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chryzantema-types",
@@ -4517,7 +4517,7 @@ dependencies = [
 
 [[package]]
 name = "test-config"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chryzantema-proto",
@@ -5274,7 +5274,7 @@ dependencies = [
 
 [[package]]
 name = "wasm-random-quote"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "chryzantema-types",
  "extism-pdk",

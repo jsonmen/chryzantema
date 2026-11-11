@@ -36,6 +36,7 @@ impl PetalManager {
             .build()
             .unwrap();
         let config: ChryzantemaConfig = settings.try_deserialize().unwrap();
+        config.init_public_server_config().unwrap();
 
         Self {
             config,

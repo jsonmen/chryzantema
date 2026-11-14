@@ -113,6 +113,10 @@ impl<'a> ContextManager<'a> {
         };
         Ok(())
     }
+
+    pub fn get_history(&self) -> &[ChatMessage] {
+        &self.history
+    }
     /// Extracts the qualified tool name (`petal_name::event_name`) from a
     /// serialized ToolDefinition. Adjust the field name here if your
     /// ToolDefinition ever serializes it differently.

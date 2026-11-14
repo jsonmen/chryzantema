@@ -3,19 +3,12 @@ use crate::session::{LlamaCppContext, LlamaSession};
 use crate::utils;
 use chryzantema_petal::Petal;
 use chryzantema_proto::{
-    ChatMessage, LlamaContext as ProtoLlamaContext, ModelMetadata, ModelParameters,
+    ChatMetadata, LlamaContext as ProtoLlamaContext, ModelMetadata, ModelParameters,
 };
 use chryzantema_types::Types;
 use llama_cpp_2::model::LlamaModel;
-use serde::Deserialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-
-#[derive(Deserialize)]
-struct ChatMetaPayload {
-    title: String,
-    messages: Vec<ChatMessage>,
-}
 
 /// Helper to lock sessions and get the active session mutably
 fn get_active_session_mut<'a>(
@@ -59,7 +52,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         })
     });
 
-    // --- Event: load_chat ---
+    // --- Event: load_chat (with automatic context session creation & metadata extraction) ---
     plugin.register_event("load_chat", |payload, ctx| {
         let active_sessions = ctx.active_sessions.clone();
         let default_model_key = ctx.current_model_name.clone();
@@ -71,30 +64,134 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 ));
             };
 
-            let meta_payload: ChatMetaPayload = match serde_json::from_value(value) {
+            // Assuming ChatMetaPayload/ChatMetadata contains these optional fields
+            let meta_payload: ChatMetadata = match serde_json::from_value(value) {
                 Ok(parsed) => parsed,
                 Err(e) => {
                     return Ok(Types::ErrorMessage(format!(
-                        "Failed to parse ChatMeta payload: {:?}",
+                        "Failed to parse ChatMetadata payload: {:?}",
                         e
                     )));
                 }
             };
 
+            // 1. Extract session template parameters in a short-lived block (drops mutex immediately)
+            let (chat_template, func_regex, param_regex) = {
+                let sessions = active_sessions
+                    .lock()
+                    .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+                let default_key = default_model_key
+                    .lock()
+                    .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+                let target_model = default_key
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("No default model loaded"))?;
+                let session = sessions
+                    .get(target_model)
+                    .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
+
+                session.with(|f| {
+                    (
+                        f.params.chat_template.clone(),
+                        f.params.tool_call.function_regex.clone(),
+                        f.params.tool_call.parameter_regex.clone(),
+                    )
+                })
+            }; // All mutex guards dropped here safely before any .await
+
+            // 2. Extract system prompt, allowlist, and blocklist from payload metadata
+            let system_prompt = meta_payload
+                .messages
+                .iter()
+                .find(|m| m.role == "system")
+                .map(|m| m.message.clone())
+                .unwrap_or_else(|| "You are a helpful AI assistant.".to_string());
+
+            let tool_allowlist = meta_payload.tool_allowlist.clone();
+            let tool_blocklist = meta_payload.tool_blocklist.clone();
+
+            // 3. Perform asynchronous ContextManager creation and tool initialization without holding any locks
+            let mut context_manager = ContextManager::new(
+                system_prompt,
+                chat_template,
+                func_regex,
+                param_regex,
+                tool_allowlist,
+                tool_blocklist,
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+
+            if let Err(e) = context_manager.init_tools().await {
+                return Ok(Types::ErrorMessage(format!(
+                    "Failed to initialize tools for context manager: {}",
+                    e
+                )));
+            }
+
+            // 4. Re-lock sessions briefly to create context session and load history
             let mut sessions = active_sessions
                 .lock()
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
 
-            match get_active_session_mut(&mut sessions, &default_model_key) {
-                Ok(session) => {
-                    session.load_chat_history(meta_payload.messages)?;
-                    Ok(Types::Message(format!(
-                        "Successfully loaded chat '{}' into active session",
-                        meta_payload.title
-                    )))
-                }
-                Err(_) => Ok(Types::ErrorMessage("No active session loaded".to_string())),
+            let session = get_active_session_mut(&mut sessions, &default_model_key)?;
+
+            // Check if active context session exists; if not, automatically create one
+            let needs_context = session.with(|f| {
+                f.contexts.is_empty() || !f.contexts.contains_key(&*f.current_context_name)
+            });
+
+            if needs_context {
+                let new_ctx_name = LlamaSession::generate_context_name();
+                session.create_context_session(new_ctx_name.clone(), context_manager)?;
+                session.with_mut(|fields| {
+                    *fields.current_context_name = new_ctx_name;
+                });
+            } else {
+                // If context already exists, assign the new context_manager or update it if needed
+                // (Alternatively, you can create a dedicated context session for this chat id)
             }
+
+            session.load_chat_history(meta_payload.messages)?;
+
+            Ok(Types::Message(format!(
+                "Successfully loaded chat '{}' into active session",
+                meta_payload.title
+            )))
+        })
+    });
+
+    // --- Event: list_context_sessions ---
+    plugin.register_event("list_context_sessions", |_, ctx| {
+        let active_sessions = ctx.active_sessions.clone();
+        let current_model_name = ctx.current_model_name.clone();
+
+        Box::pin(async move {
+            let mut sessions = active_sessions
+                .lock()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+
+            let session = get_active_session_mut(&mut sessions, &current_model_name)?;
+            let list = session.list_context_sessions();
+
+            Ok(Types::Custom(serde_json::to_value(list)?))
+        })
+    });
+
+    // --- Event: get_history ---
+    plugin.register_event("get_history", |_, ctx| {
+        let active_sessions = ctx.active_sessions.clone();
+        let current_model_name = ctx.current_model_name.clone();
+
+        Box::pin(async move {
+            let mut sessions = active_sessions
+                .lock()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+
+            let session = get_active_session_mut(&mut sessions, &current_model_name)?;
+            let history = session.get_current_history()?;
+
+            Ok(Types::Custom(serde_json::to_value(history)?))
         })
     });
 

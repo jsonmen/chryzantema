@@ -20,7 +20,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct LlamaContextSend<'a>(pub LlamaContext<'a>);
 pub struct LlamaSamplerSend(pub LlamaSampler);
 
-// SAFE: We are only transferring ownership of the sampler between threads.
+// SAFE: We are only transferring ownership of the sampler and context between threads.
 // Because it sits inside a Mutex, it is never accessed concurrently.
 unsafe impl<'a> Send for LlamaContextSend<'a> {}
 unsafe impl Send for LlamaSamplerSend {}
@@ -278,6 +278,38 @@ impl LlamaSession {
             } else {
                 false
             }
+        })
+    }
+
+    /// Returns a list of all context session names paired with their last user prompt
+    pub fn list_context_sessions(&self) -> Vec<(String, String)> {
+        self.with(|fields| {
+            fields
+                .contexts
+                .iter()
+                .map(|(name, ctx_session)| {
+                    let last_user_msg = ctx_session
+                        .context_manager
+                        .get_history()
+                        .iter()
+                        .rev()
+                        .find(|m| m.role == "user")
+                        .map(|m| m.message.clone())
+                        .unwrap_or_default();
+                    (name.clone(), last_user_msg)
+                })
+                .collect()
+        })
+    }
+
+    /// Returns the full chat history of the active context session
+    pub fn get_current_history(&self) -> anyhow::Result<Vec<ChatMessage>> {
+        self.with(|fields| {
+            let ctx_session = fields
+                .contexts
+                .get(&*fields.current_context_name)
+                .ok_or_else(|| anyhow::anyhow!("Context not found"))?;
+            Ok(ctx_session.context_manager.get_history().to_vec())
         })
     }
 }

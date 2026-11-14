@@ -233,6 +233,13 @@ impl Default for LlamaParameters {
     }
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct LlamaContext {
+    pub system_prompt: String,
+    pub tool_allowlist: Option<Vec<String>>,
+    pub tool_blocklist: Option<Vec<String>>,
+}
+
 // ============================================================================
 // 3. Model Meta & Provider Configurations
 // ============================================================================

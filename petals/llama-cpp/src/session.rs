@@ -6,82 +6,120 @@ use async_trait::async_trait;
 use chryzantema_petal::PetalContext;
 use chryzantema_proto::{ChatMessage, LlamaParameters, ResolvedConfig};
 use llama_cpp_2::{
-    LogOptions,
     context::{LlamaContext, params::LlamaContextParams},
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
     model::{AddBos, LlamaModel},
     sampling::LlamaSampler,
-    send_logs_to_tracing,
 };
 use ouroboros::self_referencing;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct LlamaContextSend<'a>(pub LlamaContext<'a>);
 pub struct LlamaSamplerSend(pub LlamaSampler);
 
+// SAFE: We are only transferring ownership of the sampler and context between threads.
+// Because it sits inside a Mutex, it is never accessed concurrently.
 unsafe impl<'a> Send for LlamaContextSend<'a> {}
-unsafe impl<'a> Sync for LlamaContextSend<'a> {}
 unsafe impl Send for LlamaSamplerSend {}
-unsafe impl Sync for LlamaSamplerSend {}
 
-#[self_referencing]
+pub struct LlamaContextSession<'a> {
+    pub context_manager: ContextManager<'static>,
+    pub active_context: LlamaContextSend<'a>,
+    pub chat_mode: bool,
+    pub n_past: i32,
+}
+
+#[self_referencing(pub_extras)]
 pub struct LlamaSession {
     pub model_name: String,
     pub active_model: LlamaModel,
     pub params: LlamaParameters,
+    pub context_params: LlamaContextParams,
     pub active_sampler: LlamaSamplerSend,
-    pub context_manager: ContextManager<'static>,
-    pub chat_mode: bool,
-    pub n_past: i32,
+
+    pub current_context_name: String,
+    pub backend: Arc<LlamaBackend>,
 
     #[borrows(active_model)]
     #[not_covariant]
-    pub active_context: LlamaContextSend<'this>,
+    pub contexts: HashMap<String, LlamaContextSession<'this>>,
 }
 
 impl LlamaSession {
     /// Creates a new self-referencing session safely within the module scope
     pub fn new_session(
         model_name: String,
+        context_name: String,
         active_model: LlamaModel,
         params: LlamaParameters,
-        active_sampler: LlamaSamplerSend,
+        active_sampler: LlamaSampler,
         backend: Arc<LlamaBackend>,
-        ctx_params: LlamaContextParams,
-        context_manager: ContextManager<'static>,
+        context_params: LlamaContextParams,
     ) -> Self {
-        send_logs_to_tracing(LogOptions::default().with_logs_enabled(false));
-
         LlamaSessionBuilder {
             model_name,
             active_model,
             params,
-            active_sampler,
-            context_manager,
-            chat_mode: false,
-            n_past: 0,
-            active_context_builder: move |model_ref| {
-                let ctx = model_ref
-                    .new_context(&backend, ctx_params)
-                    .expect("Unable to create llama_context");
-                LlamaContextSend(ctx)
-            },
+            context_params,
+            active_sampler: LlamaSamplerSend(active_sampler),
+            current_context_name: context_name.clone(),
+            backend: Arc::clone(&backend),
+            contexts_builder: move |_model_ref| HashMap::new(),
         }
         .build()
     }
 
+    pub fn generate_context_name() -> String {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        format!("{:016x}", nanos as u64)
+    }
+
+    pub fn create_context_session(
+        &mut self,
+        context_name: String,
+        context_manager: ContextManager<'static>,
+    ) -> anyhow::Result<()> {
+        self.with_mut(|fields| {
+            let new_context = fields
+                .active_model
+                .new_context(fields.backend, fields.context_params.clone())
+                .expect("Unable to create llama_context");
+
+            let context_session = LlamaContextSession {
+                context_manager,
+                active_context: LlamaContextSend(new_context),
+                chat_mode: false,
+                n_past: 0,
+            };
+
+            fields.contexts.insert(context_name, context_session);
+            Ok(())
+        })
+    }
+
     /// Handles prompt tokenization, context decoding, and response sampling
     pub fn ask(&mut self, role: String, message: String) -> anyhow::Result<String> {
-        self.with_mut(|mut fields| -> anyhow::Result<String> {
+        self.with_mut(|fields| {
             let model = fields.active_model;
+            let current_context_name = fields.current_context_name.clone();
             let sampler = &mut fields.active_sampler.0;
-            let ctx = &mut fields.active_context.0;
-            let n_past = fields.n_past;
             let params = fields.params;
-            let context_manager = &mut fields.context_manager;
-            let chat_mode = *fields.chat_mode;
+
+            let ctx_session = fields
+                .contexts
+                .get_mut(&current_context_name)
+                .ok_or_else(|| anyhow::anyhow!("Context not found"))?;
+
+            let ctx = &mut ctx_session.active_context.0;
+            let n_past = &mut ctx_session.n_past;
+            let context_manager = &mut ctx_session.context_manager;
+            let chat_mode = ctx_session.chat_mode;
 
             if !chat_mode {
                 context_manager.clear_history();
@@ -102,9 +140,10 @@ impl LlamaSession {
             let mut batch = LlamaBatch::new(params.batch_size as usize, 1);
             let last_index = (tokens.len() - 1) as i32;
 
-            for (i, token) in (0_i32..).zip(tokens) {
+            for (i, token) in tokens.into_iter().enumerate() {
+                let i_i32 = i as i32;
                 batch
-                    .add(token, *n_past + i, &[0], i == last_index)
+                    .add(token, *n_past + i_i32, &[0], i_i32 == last_index)
                     .context("Failed to add token to batch")?;
             }
 
@@ -113,11 +152,11 @@ impl LlamaSession {
 
             let mut decoder = encoding_rs::UTF_8.new_decoder();
             let mut response_text = String::new();
-            let n_ctx = ctx.n_ctx();
+            let n_ctx = ctx.n_ctx() as i32;
             let eos_token = model.token_eos();
             let mut last_tool_call_end = 0;
 
-            while *n_past < n_ctx as i32 {
+            while *n_past < n_ctx {
                 let next_token = sampler.sample(ctx, batch.n_tokens() - 1);
                 sampler.accept(next_token);
 
@@ -135,13 +174,14 @@ impl LlamaSession {
                         if !tokens.is_empty() {
                             batch.clear();
                             batch
-                                .add(next_token, *n_past, &[0], true)
+                                .add(next_token, *n_past, &[0], false)
                                 .context("Failed to add token to batch")?;
 
                             let last_index = (tokens.len() - 1) as i32;
-                            for (i, token) in (0_i32..).zip(tokens) {
+                            for (i, token) in tokens.into_iter().enumerate() {
+                                let i_i32 = i as i32;
                                 batch
-                                    .add(token, *n_past + 1 + i, &[0], i == last_index)
+                                    .add(token, *n_past + 1 + i_i32, &[0], i_i32 == last_index)
                                     .context("Failed to add token to batch")?;
                             }
 
@@ -165,8 +205,8 @@ impl LlamaSession {
                 ctx.decode(&mut batch).context("Decoding Error")?;
                 *n_past += 1;
             }
-            let _ = context_manager
-                .add_chat_message(String::from("assistant"), response_text.clone())?;
+
+            context_manager.add_chat_message(String::from("assistant"), response_text.clone())?;
 
             Ok(response_text)
         })
@@ -174,12 +214,19 @@ impl LlamaSession {
 
     /// Loads history from ChatMeta struct, populates the KV cache, and enables chat mode
     pub fn load_chat_history(&mut self, messages: Vec<ChatMessage>) -> anyhow::Result<()> {
-        self.with_mut(|mut fields| -> anyhow::Result<()> {
+        self.with_mut(|fields| {
             let model = fields.active_model;
-            let ctx = &mut fields.active_context.0;
-            let n_past = fields.n_past;
+            let current_context_name = fields.current_context_name.clone();
             let params = fields.params;
-            let context_manager = &mut fields.context_manager;
+
+            let ctx_session = fields
+                .contexts
+                .get_mut(&current_context_name)
+                .ok_or_else(|| anyhow::anyhow!("Context not found"))?;
+
+            let ctx = &mut ctx_session.active_context.0;
+            let n_past = &mut ctx_session.n_past;
+            let context_manager = &mut ctx_session.context_manager;
 
             context_manager.clear_history();
             *n_past = 0;
@@ -192,7 +239,7 @@ impl LlamaSession {
                 .context("Failed to tokenize loaded chat history")?;
 
             if tokens.is_empty() {
-                *fields.chat_mode = true;
+                ctx_session.chat_mode = true;
                 return Ok(());
             }
 
@@ -217,15 +264,52 @@ impl LlamaSession {
                 }
             }
 
-            *fields.chat_mode = true;
+            ctx_session.chat_mode = true;
             Ok(())
         })
     }
 
     pub fn set_chat_mode(&mut self, enable: bool) -> bool {
-        self.with_chat_mode_mut(|c| {
-            *c = enable;
-            *c
+        self.with_mut(|fields| {
+            let current_context_name = fields.current_context_name.clone();
+            if let Some(ctx_session) = fields.contexts.get_mut(&current_context_name) {
+                ctx_session.chat_mode = enable;
+                ctx_session.chat_mode
+            } else {
+                false
+            }
+        })
+    }
+
+    /// Returns a list of all context session names paired with their last user prompt
+    pub fn list_context_sessions(&self) -> Vec<(String, String)> {
+        self.with(|fields| {
+            fields
+                .contexts
+                .iter()
+                .map(|(name, ctx_session)| {
+                    let last_user_msg = ctx_session
+                        .context_manager
+                        .get_history()
+                        .iter()
+                        .rev()
+                        .find(|m| m.role == "user")
+                        .map(|m| m.message.clone())
+                        .unwrap_or_default();
+                    (name.clone(), last_user_msg)
+                })
+                .collect()
+        })
+    }
+
+    /// Returns the full chat history of the active context session
+    pub fn get_current_history(&self) -> anyhow::Result<Vec<ChatMessage>> {
+        self.with(|fields| {
+            let ctx_session = fields
+                .contexts
+                .get(&*fields.current_context_name)
+                .ok_or_else(|| anyhow::anyhow!("Context not found"))?;
+            Ok(ctx_session.context_manager.get_history().to_vec())
         })
     }
 }
@@ -263,6 +347,7 @@ impl LlamaCppContext {
         }
     }
 }
+
 #[async_trait]
 impl PetalContext for LlamaCppContext {
     async fn apply_config(&mut self, _config: Option<ResolvedConfig>) -> anyhow::Result<()> {

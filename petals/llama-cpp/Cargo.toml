@@ -5,7 +5,7 @@ edition.workspace = true
 
 [dependencies]
 # Internal workspace dependencies
-chryzantema-proto = {workspace = true, features = ["chat-message", "model-metadata", "petal-config", "petal-metadata"]}
+chryzantema-proto = {workspace = true, features = ["chat-metadata", "model-metadata", "petal-config", "petal-metadata"]}
 chryzantema-traits.workspace = true
 chryzantema-config.workspace = true
 chryzantema-types.workspace = true

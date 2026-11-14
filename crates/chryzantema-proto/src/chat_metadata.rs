@@ -19,6 +19,8 @@ pub struct ChatMetadata {
     #[serde(with = "time::serde::rfc3339")]
     pub last_message_date: OffsetDateTime,
     pub messages: Vec<ChatMessage>,
+    pub tool_allowlist: Option<Vec<String>>,
+    pub tool_blocklist: Option<Vec<String>>,
 }
 
 #[cfg(feature = "chat-metadata")]
@@ -102,6 +104,8 @@ mod metadata_tests {
             creation_date: dt("2023-11-01T12:34:56Z"),
             last_message_date: dt("2023-11-02T08:00:00Z"),
             messages: vec![],
+            tool_allowlist: None,
+            tool_blocklist: None,
         };
 
         let v = serde_json::to_value(&meta).unwrap();
@@ -143,6 +147,8 @@ mod metadata_tests {
             creation_date: dt("2023-06-15T08:30:00+05:30"),
             last_message_date: dt("2023-06-15T08:30:00+05:30"),
             messages: vec![],
+            tool_allowlist: None,
+            tool_blocklist: None,
         };
 
         let json = serde_json::to_string(&original).unwrap();
@@ -210,6 +216,8 @@ mod metadata_tests {
                     message: "Hello!".into(),
                 },
             ],
+            tool_allowlist: None,
+            tool_blocklist: None,
         };
 
         let json = serde_json::to_string(&original).unwrap();
@@ -232,6 +240,8 @@ mod metadata_tests {
             creation_date: dt("2023-01-01T00:00:00Z"),
             last_message_date: dt("2023-01-01T00:00:00Z"),
             messages: Vec::new(),
+            tool_allowlist: None,
+            tool_blocklist: None,
         };
 
         let json = serde_json::to_string(&original).unwrap();

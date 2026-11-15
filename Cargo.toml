@@ -15,17 +15,17 @@ members = ["blossoms/chz", "crates/chryzantema", "crates/chryzantema-config",
 resolver = "2"
 
 [workspace.dependencies]
-chryzantema = { path = "crates/chryzantema", version = "0.3.0" }
-chryzantema-config = { path = "crates/chryzantema-config", version = "0.3.0" }
-chryzantema-core = { path = "crates/chryzantema-core", version = "0.3.0" }
-chryzantema-petal = { path = "crates/chryzantema-petal", version = "0.3.0" }
-chryzantema-pm = { path = "crates/chryzantema-pm", version = "0.3.0" }
-chryzantema-proto = { path = "crates/chryzantema-proto", version = "0.3.0" }
-chryzantema-traits = { path = "crates/chryzantema-traits", version = "0.3.0" }
-chryzantema-types = { path = "crates/chryzantema-types", version = "0.3.0" }
-chryzantema-wasm-petal = { path = "crates/chryzantema-wasm-petal", version = "0.3.0" }
-llama-cpp = { path = "petals/llama-cpp", version = "0.3.0" }
+chryzantema = { path = "crates/chryzantema", version = "0.4.0" }
+chryzantema-config = { path = "crates/chryzantema-config", version = "0.4.0" }
+chryzantema-core = { path = "crates/chryzantema-core", version = "0.4.0" }
+chryzantema-petal = { path = "crates/chryzantema-petal", version = "0.4.0" }
+chryzantema-pm = { path = "crates/chryzantema-pm", version = "0.4.0" }
+chryzantema-proto = { path = "crates/chryzantema-proto", version = "0.4.0" }
+chryzantema-traits = { path = "crates/chryzantema-traits", version = "0.4.0" }
+chryzantema-types = { path = "crates/chryzantema-types", version = "0.4.0" }
+chryzantema-wasm-petal = { path = "crates/chryzantema-wasm-petal", version = "0.4.0" }
+llama-cpp = { path = "petals/llama-cpp", version = "0.4.0" }
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"

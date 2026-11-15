@@ -54,4 +54,24 @@
 * **Model Metadata:** Updated model metadata with tool call format, tool allowlist, tool block list
 * **Public Server Config initialization:** Fixed Public Server Config initialization (previously wasn't initialized at all)
 
+**[0.4.0] 2026-11-15**
 
+#### Added
+
+* **Multi-Context Sessions (`llama-cpp`):** Introduced support for running multiple isolated context sessions under a single model session using an `ouroboros` self-referencing `HashMap`. Each context session independently manages its own `ContextManager`, `LlamaContext` instance, `chat_mode` flag, and token counter (`n_past`).
+* **Context Management Events:** Added new plugin events to handle multi-context workflows:
+* `create_context_session`: Spawns a new isolated context session with a custom configuration.
+* `create_context_session_and_switch`: Spawns a new context session and immediately sets it as active.
+* `switch_context_session`: Switches the active context within the current model session.
+* `list_context_sessions`: Lists all active context sessions paired with their latest user prompt.
+* `get_history`: Retrieves the full chat history of the active context session.
+
+
+* **Metadata-Driven Chat Loading:** Added `tool_allowlist` and `tool_blocklist` fields to `ChatMetadata` in `chryzantema-proto`. The `load_chat` event now automatically parses metadata, extracts system prompts and tool constraints, and initializes or assigns a context session.
+* **Protocol Definitions:** Added the `LlamaContext` protocol struct in `chryzantema-proto` containing `system_prompt`, `tool_allowlist`, and `tool_blocklist` properties.
+
+#### Changed & Refactored
+
+* **Targeted Operations:** Updated `ask`, `load_chat_history`, and chat mode toggles (`enable_chat_mode` / `disable_chat_mode`) to target the currently active context session.
+* **Mutex Scoping & Concurrency:** Refactored petal event handlers to shorten lock lifespans, eliminating mutex poisoning risks and preventing holding locks across `.await` suspension points.
+* **Safety Hardening:** Removed potentially unsafe `Sync` trait implementations for `LlamaSampler` and `LlamaContext`.

@@ -1,3 +1,4 @@
+use chryzantema_error::ChryzantemaError;
 use extism_pdk::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -8,7 +9,7 @@ pub enum Types {
     Trigger,
     Success,
     Message(String),
-    ErrorMessage(String),
+    Error(String),
     ChatMessage { role: String, message: String },
     Custom(Value),
 }

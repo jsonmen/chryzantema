@@ -1,7 +1,8 @@
+#![recursion_limit = "256"]
+use chryzantema_error::PetalError;
 use chryzantema_proto::{ChatEntry, ChatListItem, ChatMetadata};
 use chryzantema_types::Types;
 use extism_pdk::*;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[host_fn]
@@ -13,159 +14,126 @@ extern "ExtismHost" {
 const CHATS_FILE: &str = "chats.json";
 
 #[plugin_fn]
-pub fn create_chat(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
-    if let Types::Custom(value) = payload {
-        // Parse payload into chat_id and meta
-        let chat_payload = match serde_json::from_value::<ChatEntry>(value) {
-            Ok(p) => p,
-            Err(_) => return Ok(Json(Types::ErrorMessage("Incorrect payload".to_string()))),
-        };
+pub fn create_chat(payload: Types) -> FnResult<Types> {
+    let chat_payload = match payload {
+        Types::Custom(value) => serde_json::from_value::<ChatEntry>(value.clone())
+            .map_err(|e| PetalError::payload_de(&value, e)),
+        _ => Err(PetalError::incorrect_dt(
+            "Types::Custom".to_string(),
+            format!("Types::{:?}", &payload),
+        )),
+    }?;
 
-        // 1. Read existing chats.json map or initialize a new BTreeMap
-        let mut current_chats: BTreeMap<String, ChatMetadata> = unsafe {
-            match read_cache_file(CHATS_FILE.to_string()) {
-                Ok(existing_content) => serde_json::from_str(&existing_content).unwrap_or_default(),
-                Err(_) => BTreeMap::new(),
-            }
-        };
-
-        // 2. Insert or update the chat metadata
-        current_chats.insert(chat_payload.chat_id, chat_payload.meta);
-
-        // 3. Serialize updated map back to JSON string
-        let updated_file_content = match serde_json::to_string_pretty(&current_chats) {
-            Ok(json) => json,
-            Err(_) => {
-                return Ok(Json(Types::ErrorMessage(
-                    "Failed to serialize chats storage map".to_string(),
-                )));
-            }
-        };
-
-        // 4. Save to host cache storage
-        unsafe {
-            if let Err(e) = write_cache_file(CHATS_FILE.to_string(), updated_file_content) {
-                return Ok(Json(Types::ErrorMessage(format!(
-                    "Failed to update chats.json on host: {:?}",
-                    e
-                ))));
-            }
-        }
-
-        return Ok(Json(Types::Message(
-            "Chat created successfully on host".to_string(),
-        )));
-    }
-
-    Ok(Json(Types::ErrorMessage("Incorrect datatype".to_string())))
-}
-
-#[plugin_fn]
-pub fn remove_chat(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
-    // 1. Extract target chat_id from message payload
-    if let Types::Message(chat_id_to_remove) = payload {
-        // 2. Read existing chats database from host cache
-        let mut current_chats: BTreeMap<String, ChatMetadata> = unsafe {
-            match read_cache_file(CHATS_FILE.to_string()) {
-                Ok(existing_content) => serde_json::from_str(&existing_content).unwrap_or_default(),
-                Err(_) => {
-                    return Ok(Json(Types::ErrorMessage(
-                        "No chats database file found to remove from".to_string(),
-                    )));
-                }
-            }
-        };
-
-        // 3. Attempt to remove the chat key
-        if current_chats.remove(&chat_id_to_remove).is_none() {
-            return Ok(Json(Types::ErrorMessage(format!(
-                "Chat '{}' not found in chats.json",
-                chat_id_to_remove
-            ))));
-        }
-
-        // 4. Reserialize the cleaned-up map
-        let updated_file_content = match serde_json::to_string_pretty(&current_chats) {
-            Ok(json) => json,
-            Err(_) => {
-                return Ok(Json(Types::ErrorMessage(
-                    "Failed to serialize updated chats mapping".to_string(),
-                )));
-            }
-        };
-
-        // 5. Save updated state back to host storage
-        unsafe {
-            if let Err(e) = write_cache_file(CHATS_FILE.to_string(), updated_file_content) {
-                return Ok(Json(Types::ErrorMessage(format!(
-                    "Failed to update chats.json on host storage: {:?}",
-                    e
-                ))));
-            }
-        }
-
-        return Ok(Json(Types::Message(format!(
-            "Chat '{}' removed successfully from host configuration",
-            chat_id_to_remove
-        ))));
-    }
-
-    Ok(Json(Types::ErrorMessage(
-        "Incorrect datatype (Expected Types::Message with chat ID)".to_string(),
-    )))
-}
-
-#[plugin_fn]
-pub fn get_chat(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
-    // 1. Extract requested chat_id from payload
-    if let Types::Message(chat_id) = payload {
-        // 2. Read chats database file from host cache
-        let current_chats: BTreeMap<String, ChatMetadata> = unsafe {
-            match read_cache_file(CHATS_FILE.to_string()) {
-                Ok(existing_content) => serde_json::from_str(&existing_content).unwrap_or_default(),
-                Err(_) => {
-                    return Ok(Json(Types::ErrorMessage(
-                        "No chats database file found on host".to_string(),
-                    )));
-                }
-            }
-        };
-
-        // 3. Look up entry inside map
-        if let Some(entry) = current_chats.get(&chat_id) {
-            // 4. Convert entry to serde_json::Value and return in Types::Custom
-            match serde_json::to_value(entry) {
-                Ok(json_value) => return Ok(Json(Types::Custom(json_value))),
-                Err(_) => {
-                    return Ok(Json(Types::ErrorMessage(
-                        "Failed to serialize chat meta into Custom value".to_string(),
-                    )));
-                }
-            }
-        } else {
-            return Ok(Json(Types::ErrorMessage(format!(
-                "Chat '{}' does not exist in host registry",
-                chat_id
-            ))));
-        }
-    }
-
-    Ok(Json(Types::ErrorMessage(
-        "Incorrect datatype (Expected Types::Message containing chat ID)".to_string(),
-    )))
-}
-
-#[plugin_fn]
-pub fn list_chats(Json(_payload): Json<Types>) -> FnResult<Json<Types>> {
-    // 1. Read chats database file from host cache
-    let current_chats: BTreeMap<String, ChatMetadata> = unsafe {
+    // 1. Read existing chats.json map or initialize a new BTreeMap
+    let json_content = unsafe {
         match read_cache_file(CHATS_FILE.to_string()) {
-            Ok(existing_content) => serde_json::from_str(&existing_content).unwrap_or_default(),
-            Err(_) => BTreeMap::new(), // If file doesn't exist yet, return an empty list
+            Ok(content) => content,
+            Err(_) => "{}".to_string(), // Fallback empty JSON object map if file doesn't exist yet
         }
     };
 
-    // 2. Extract chat ID and title pairs
+    let mut current_chats: BTreeMap<String, ChatMetadata> =
+        serde_json::from_str(&json_content).map_err(|e| PetalError::json_de(&json_content, e))?;
+
+    // 2. Insert or update the chat metadata
+    current_chats.insert(chat_payload.chat_id, chat_payload.meta);
+
+    // 3. Serialize updated map back to JSON string
+    let updated_file_content = serde_json::to_string_pretty(&current_chats)
+        .map_err(|e| PetalError::json_ser(&current_chats, e))?;
+
+    // 4. Save to host cache storage
+    unsafe {
+        write_cache_file(CHATS_FILE.to_string(), updated_file_content)?;
+    }
+
+    Ok(Types::Success)
+}
+
+#[plugin_fn]
+pub fn remove_chat(payload: Types) -> FnResult<Types> {
+    let chat_id_to_remove = match payload {
+        Types::Message(m) => m,
+        _ => {
+            return Err(PetalError::incorrect_dt(
+                "Types::Message (chat ID)".to_string(),
+                format!("Types::{:?}", &payload),
+            ))?;
+        }
+    };
+
+    let json_content = unsafe {
+        match read_cache_file(CHATS_FILE.to_string()) {
+            Ok(content) => content,
+            Err(_) => "{}".to_string(),
+        }
+    };
+
+    let mut current_chats: BTreeMap<String, ChatMetadata> =
+        serde_json::from_str(&json_content).map_err(|e| PetalError::json_de(&json_content, e))?;
+
+    if current_chats.remove(&chat_id_to_remove).is_none() {
+        return Err(PetalError::custom(&format!(
+            "Chat '{}' not found in chats.json",
+            chat_id_to_remove
+        )))?;
+    }
+
+    let updated_file_content = serde_json::to_string_pretty(&current_chats)
+        .map_err(|e| PetalError::json_ser(&current_chats, e))?;
+
+    unsafe {
+        write_cache_file(CHATS_FILE.to_string(), updated_file_content)?;
+    }
+
+    Ok(Types::Success)
+}
+
+#[plugin_fn]
+pub fn get_chat(payload: Types) -> FnResult<Types> {
+    let chat_id = match payload {
+        Types::Message(m) => m,
+        _ => {
+            return Err(PetalError::incorrect_dt(
+                "Types::Message (chat ID)".to_string(),
+                format!("Types::{:?}", &payload),
+            ))?;
+        }
+    };
+
+    let json_content = unsafe {
+        match read_cache_file(CHATS_FILE.to_string()) {
+            Ok(content) => content,
+            Err(_) => "{}".to_string(),
+        }
+    };
+
+    let current_chats: BTreeMap<String, ChatMetadata> =
+        serde_json::from_str(&json_content).map_err(|e| PetalError::json_de(&json_content, e))?;
+
+    if let Some(entry) = current_chats.get(&chat_id) {
+        let json_value = serde_json::to_value(entry).map_err(|e| PetalError::json_ser(entry, e))?;
+        Ok(Types::Custom(json_value))
+    } else {
+        Err(PetalError::custom(&format!(
+            "Chat '{}' does not exist in host registry",
+            chat_id
+        )))?
+    }
+}
+
+#[plugin_fn]
+pub fn list_chats(_payload: Types) -> FnResult<Types> {
+    let json_content = unsafe {
+        match read_cache_file(CHATS_FILE.to_string()) {
+            Ok(content) => content,
+            Err(_) => "{}".to_string(),
+        }
+    };
+
+    let current_chats: BTreeMap<String, ChatMetadata> =
+        serde_json::from_str(&json_content).map_err(|e| PetalError::json_de(&json_content, e))?;
+
     let chat_list: Vec<ChatListItem> = current_chats
         .into_iter()
         .map(|(chat_id, meta)| ChatListItem {
@@ -174,18 +142,14 @@ pub fn list_chats(Json(_payload): Json<Types>) -> FnResult<Json<Types>> {
         })
         .collect();
 
-    // 3. Convert vector to serde_json::Value and wrap in Types::Custom
-    match serde_json::to_value(chat_list) {
-        Ok(json_value) => Ok(Json(Types::Custom(json_value))),
-        Err(_) => Ok(Json(Types::ErrorMessage(
-            "Failed to serialize chat list into Custom value".to_string(),
-        ))),
-    }
+    let json_value =
+        serde_json::to_value(&chat_list).map_err(|e| PetalError::json_ser(&chat_list, e))?;
+
+    Ok(Types::Custom(json_value))
 }
 
 #[plugin_fn]
 pub fn metadata() -> FnResult<Vec<u8>> {
-    // Tool definitions that match the real payloads used by this plugin
     let tools = serde_json::json!([
         {
             "type": "function",
@@ -294,8 +258,7 @@ pub fn metadata() -> FnResult<Vec<u8>> {
             }
         }
     ]);
-    // Safe because tools json is already defined and can't be changed
-    let bytes = serde_json::to_vec(&tools).unwrap();
 
+    let bytes = serde_json::to_vec(&tools).map_err(|e| PetalError::json_ser(&tools, e))?;
     Ok(bytes)
 }

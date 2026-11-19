@@ -97,7 +97,7 @@ async fn handle_send(
             println!("📦 [Custom Payload]:");
             println!("{}", serde_json::to_string_pretty(&value)?);
         }
-        Types::ErrorMessage(err) => eprintln!("❌ Error from '{petal_name}': {err}"),
+        Types::Error(err) => eprintln!("❌ Error from '{petal_name}': {err}"),
     }
 
     Ok(())
@@ -208,7 +208,7 @@ async fn main() -> anyhow::Result<()> {
         Some((_, _)) => unreachable!(),
         None => {
             tracing::info!("Chryzantema server running...");
-            let pm = initialize_system().await;
+            let pm = initialize_system().await?;
             let arc_pm = Arc::new(pm);
             Arc::clone(&arc_pm).register_pm_petal().await;
             run_server(socket_path, arc_pm).await?;

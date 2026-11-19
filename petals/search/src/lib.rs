@@ -1,6 +1,8 @@
+use chryzantema_error::PetalError;
 use chryzantema_types::Types;
 use extism_pdk::*;
 use serde::{Deserialize, Serialize};
+
 #[host_fn]
 extern "ExtismHost" {
     fn http_request(url: String) -> String; // json string response
@@ -29,7 +31,7 @@ struct SearXNGResponse {
     results: Vec<SearXNGResult>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct SearchResult {
     pub title: String,
     pub url: String,
@@ -60,60 +62,49 @@ fn url_encode(s: &str) -> String {
 }
 
 #[plugin_fn]
-pub fn search(Json(payload): Json<Types>) -> FnResult<Json<Types>> {
-    if let Types::Custom(value) = payload {
-        let search_payload: SearchPayload = match serde_json::from_value(value) {
-            Ok(p) => p,
-            Err(_) => return Ok(Json(Types::ErrorMessage("Incorrect payload".to_string()))),
-        };
+pub fn search(payload: Types) -> FnResult<Types> {
+    let search_payload = match payload {
+        Types::Custom(value) => serde_json::from_value::<SearchPayload>(value.clone())
+            .map_err(|e| PetalError::payload_de(&value, e)),
+        _ => Err(PetalError::incorrect_dt(
+            "Types::Custom".to_string(),
+            format!("Types::{:?}", &payload),
+        )),
+    }?;
 
-        if search_payload.query.trim().is_empty() {
-            return Ok(Json(Types::ErrorMessage(
-                "Query cannot be empty".to_string(),
-            )));
-        }
-
-        // Build the SearXNG search URL with JSON format requested
-        let encoded_query = url_encode(&search_payload.query);
-        let search_url = format!(
-            "{}?q={}&format=json",
-            search_payload.searxng_url, encoded_query
-        );
-
-        // Call the host's HTTP request function
-        let response_str = unsafe { http_request(search_url).unwrap() };
-
-        // Parse the SearXNG JSON response
-        let searxng_response: SearXNGResponse = match serde_json::from_str(&response_str) {
-            Ok(res) => res,
-            Err(e) => {
-                return Ok(Json(Types::ErrorMessage(format!(
-                    "Failed to parse SearXNG response: {:?}",
-                    e
-                ))));
-            }
-        };
-
-        // Map to our simplified SearchResult struct (only title, url, content)
-        let simplified_results: Vec<SearchResult> = searxng_response
-            .results
-            .into_iter()
-            .map(|r| SearchResult {
-                title: r.title.unwrap_or_default(),
-                url: r.url.unwrap_or_default(),
-                content: r.content.unwrap_or_default(),
-            })
-            .collect();
-
-        match serde_json::to_value(simplified_results) {
-            Ok(json_value) => Ok(Json(Types::Custom(json_value))),
-            Err(_) => Ok(Json(Types::ErrorMessage(
-                "Failed to serialize search results".to_string(),
-            ))),
-        }
-    } else {
-        Ok(Json(Types::ErrorMessage("Incorrect datatype".to_string())))
+    if search_payload.query.trim().is_empty() {
+        return Err(PetalError::custom("Query cannot be empty"))?;
     }
+
+    // Build the SearXNG search URL with JSON format requested
+    let encoded_query = url_encode(&search_payload.query);
+    let search_url = format!(
+        "{}?q={}&format=json",
+        search_payload.searxng_url, encoded_query
+    );
+
+    // Call the host's HTTP request function
+    let response_str = unsafe { http_request(search_url)? };
+
+    // Parse the SearXNG JSON response
+    let searxng_response: SearXNGResponse =
+        serde_json::from_str(&response_str).map_err(|e| PetalError::json_de(&response_str, e))?;
+
+    // Map to our simplified SearchResult struct (only title, url, content)
+    let simplified_results: Vec<SearchResult> = searxng_response
+        .results
+        .into_iter()
+        .map(|r| SearchResult {
+            title: r.title.unwrap_or_default(),
+            url: r.url.unwrap_or_default(),
+            content: r.content.unwrap_or_default(),
+        })
+        .collect();
+
+    let json_value = serde_json::to_value(&simplified_results)
+        .map_err(|e| PetalError::json_ser(&simplified_results, e))?;
+
+    Ok(Types::Custom(json_value))
 }
 
 #[plugin_fn]
@@ -143,7 +134,6 @@ pub fn metadata() -> FnResult<Vec<u8>> {
         }
     ]);
 
-    // Safe because tools json is statically defined and valid
-    let bytes = serde_json::to_vec(&tools).unwrap();
+    let bytes = serde_json::to_vec(&tools).map_err(|e| PetalError::json_ser(&tools, e))?;
     Ok(bytes)
 }

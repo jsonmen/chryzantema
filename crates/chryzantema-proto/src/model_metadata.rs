@@ -271,14 +271,14 @@ pub enum ModelParameters {
         params: OpenRouterParameters,
     },
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ModelMetadata {
     pub model_name: String,
     pub system_prompt: String,
     pub params: ModelParameters,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ModelEntry {
     pub system_prompt: String,
     pub params: ModelParameters,

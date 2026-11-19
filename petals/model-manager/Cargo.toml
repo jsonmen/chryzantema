@@ -10,8 +10,7 @@ crate-type = ["cdylib"]
 # Internal workspace dependencies
 chryzantema-types.workspace = true
 chryzantema-proto = {workspace = true, features = ["model-metadata"]}
-
-
+chryzantema-error = { workspace = true, features = ["petal-error"] }
 
 # External third-party dependencies
 extism-pdk = "1.4.1"

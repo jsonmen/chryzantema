@@ -13,7 +13,7 @@ chryzantema-types.workspace = true
 
 # Third-party crates
 clap = "4.6.1"
-tokio = { version = "1.52.3", features = ["full"] }
+tokio = { version = "1.54.1", features = ["full"] }
 anyhow = "1.0.103"
 rustyline = "18.0.1"
 shell-words = "1.1.1"

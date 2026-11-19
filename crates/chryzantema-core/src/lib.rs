@@ -1,5 +1,6 @@
+use chryzantema_error::{ChryzantemaError, CommunicationError};
 use chryzantema_pm::PetalManager;
-use chryzantema_proto::{Event, receive_event, send_event};
+use chryzantema_proto::{Event, receive_event, send_event}; // Ensure CommunicationError is imported
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -8,7 +9,10 @@ use tokio::sync::oneshot;
 
 /// Starts the Unix Domain Socket server.
 /// Handles socket cleanup and listens for incoming CLI connections.
-pub async fn run_server<P: AsRef<Path>>(path: P, pm: Arc<PetalManager>) -> anyhow::Result<()> {
+pub async fn run_server<P: AsRef<Path>>(
+    path: P,
+    pm: Arc<PetalManager>,
+) -> Result<(), ChryzantemaError> {
     // Remove existing socket file to prevent "Address already in use" errors
     if path.as_ref().exists() {
         fs::remove_file(&path)?;
@@ -17,14 +21,12 @@ pub async fn run_server<P: AsRef<Path>>(path: P, pm: Arc<PetalManager>) -> anyho
     let listener = UnixListener::bind(&path)?;
 
     loop {
-        // Accept new connection from the CLI
         let (stream, _) = listener.accept().await?;
         let pm_clone = Arc::clone(&pm);
 
-        // Spawn a new task for every connection to allow concurrent requests
         tokio::spawn(async move {
             if let Err(e) = handle_connection(stream, pm_clone).await {
-                eprintln!("Connection Error: {}", e);
+                tracing::error!("Connection Error: {}", e);
             }
         });
     }
@@ -35,44 +37,56 @@ pub async fn run_server<P: AsRef<Path>>(path: P, pm: Arc<PetalManager>) -> anyho
 pub async fn handle_connection(
     mut stream: UnixStream,
     pm: Arc<PetalManager>,
-) -> anyhow::Result<()> {
+) -> Result<(), ChryzantemaError> {
     let (mut reader, mut writer) = stream.split();
 
     loop {
-        // Wait for an event from the CLI client
         let event = match receive_event(&mut reader).await {
             Ok(e) => e,
             Err(e) => {
-                if let Some(io_err) = e.downcast_ref::<std::io::Error>()
-                    && io_err.kind() == std::io::ErrorKind::UnexpectedEof
+                if matches!(&e, CommunicationError::ReadSocket{source: io_err} if io_err.kind() == std::io::ErrorKind::UnexpectedEof)
                 {
                     break Ok(());
                 }
-                return Err(e);
+
+                return Err(e.into());
             }
         };
-        // Create a oneshot channel to receive the response from the petal worker
-        let (res_tx, res_rx) = oneshot::channel();
 
         let petal_sender = pm.petal_senders.get(&event.petal_name);
 
         if let Some(tx) = petal_sender {
-            // Forward the event and the response producer to the petal's dedicated task
-            tx.send((event.clone(), res_tx)).await?;
+            let (res_tx, res_rx) = oneshot::channel();
 
-            // Wait for the petal to process the event and provide a result
-            let response_payload = res_rx.await?;
+            match tx.send((event.clone(), res_tx)).await {
+                Ok(_) => (),
+                Err(_) => tracing::warn!(
+                    petal = %event.petal_name,
+                    event = %event.event_name,
+                    "Receiver dropped before response could be delivered."
+                ),
+            };
+
+            let response_payload =
+                res_rx
+                    .await
+                    .map_err(|_| ChryzantemaError::ResponseChannelClosed {
+                        petal_name: event.petal_name.clone(),
+                        event_name: event.event_name.clone(),
+                    })?;
 
             let response_event = Event {
                 event_name: event.event_name,
                 petal_name: event.petal_name,
                 payload: response_payload,
             };
+
             // Send the final result back to the CLI
             send_event(&mut writer, &response_event).await?;
         } else {
-            // Log if a requested petal is not registered in the system
-            eprintln!("Warning: Requested petal '{}' not found", event.petal_name);
+            return Err(ChryzantemaError::PetalNotFound {
+                petal_name: event.petal_name,
+            });
         }
     }
 }

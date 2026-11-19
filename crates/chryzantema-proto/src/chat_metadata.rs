@@ -31,7 +31,8 @@ pub struct ChatEntry {
     pub meta: ChatMetadata,
 }
 
-#[derive(Serialize, Deserialize)]
+#[cfg(feature = "chat-metadata")]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ChatListItem {
     pub chat_id: String,
     pub title: String,

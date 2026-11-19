@@ -425,6 +425,7 @@ name = "chat-manager"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "chryzantema-error",
  "chryzantema-proto",
  "chryzantema-types",
  "extism-pdk",
@@ -482,6 +483,7 @@ name = "chryzantema-core"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "chryzantema-error",
  "chryzantema-pm",
  "chryzantema-proto",
  "serde_json",
@@ -493,10 +495,14 @@ dependencies = [
 name = "chryzantema-error"
 version = "0.4.0"
 dependencies = [
- "chryzantema-types",
+ "extism",
+ "llama-cpp-2",
+ "minijinja",
+ "regex",
  "reqwest 0.13.5",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -505,6 +511,7 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "chryzantema-error",
  "chryzantema-proto",
  "chryzantema-traits",
  "chryzantema-types",
@@ -517,6 +524,7 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "chryzantema-config",
+ "chryzantema-error",
  "chryzantema-petal",
  "chryzantema-proto",
  "chryzantema-traits",
@@ -535,6 +543,7 @@ name = "chryzantema-proto"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "chryzantema-error",
  "chryzantema-types",
  "serde",
  "serde_json",
@@ -549,6 +558,7 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "chryzantema-error",
  "chryzantema-proto",
  "chryzantema-types",
  "clap",
@@ -558,6 +568,7 @@ dependencies = [
 name = "chryzantema-types"
 version = "0.4.0"
 dependencies = [
+ "chryzantema-error",
  "extism-pdk",
  "serde",
  "serde_json",
@@ -2518,6 +2529,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "chryzantema-config",
+ "chryzantema-error",
  "chryzantema-petal",
  "chryzantema-proto",
  "chryzantema-traits",
@@ -2701,9 +2713,9 @@ checksum = "6877bb514081ee2a7ff5ef9de3281f14a4dd4bceac4c09388074a6b5df8a139a"
 
 [[package]]
 name = "minijinja"
-version = "3.0.5"
+version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00f5a04892e86ddb4fc254e9160835370b63a0d44042d3ab4725bc2dbcbab136"
+checksum = "509eeb2603a84eccabb4d75f6ec8ba23b46bbf441aaeb863d6b83a5887fd51e4"
 
 [[package]]
 name = "minimal-lexical"
@@ -4007,6 +4019,7 @@ name = "scrape"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "chryzantema-error",
  "chryzantema-types",
  "extism-pdk",
  "html2text",
@@ -4019,6 +4032,7 @@ name = "search"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "chryzantema-error",
  "chryzantema-types",
  "extism-pdk",
  "serde",
@@ -4662,9 +4676,9 @@ checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
 
 [[package]]
 name = "tokio"
-version = "1.53.1"
+version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "202caea871b69668250d242070849eb495be178ed697a3e98aebce5bc81a0bed"
+checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
 dependencies = [
  "bytes",
  "libc",

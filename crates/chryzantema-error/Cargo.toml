@@ -4,12 +4,18 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-petal-error = []
-inference-error = []
-chryzantema-error = []
+petal-error = ["dep:reqwest"]
+inference-error = ["dep:llama-cpp-2", "dep:minijinja", "dep:regex", "communication-error"]
+chryzantema-error = ["petal-error", "inference-error", "dep:tokio"]
+event-error = ["petal-error", "inference-error"]
+communication-error = []
 
 [dependencies]
-chryzantema-types.workspace = true
-reqwest = "0.13.5"
-serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["rt"], optional = true }
+llama-cpp-2 = { version = "=0.1.140", optional = true}
+minijinja = { version = "3.1.0", optional = true }
+regex = { version = "1.13.1", optional = true }
+reqwest = { version = "0.13.5", optional = true }
+serde_json = { version = "1.0.154" }
 thiserror = "2.0.21"
+extism = "1.30.0"

@@ -2,6 +2,7 @@ mod bootstrap;
 mod utils;
 pub use bootstrap::{initialize_cli, initialize_system};
 use chryzantema_config::{CONFIG_FILENAME, ChryzantemaConfig, get_config_dir};
+use chryzantema_error::{ChryzantemaError, PetalError};
 use chryzantema_proto::Event;
 use chryzantema_proto::PetalMetadata;
 use chryzantema_traits::{DynamicPetal, PetalCli};
@@ -14,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 pub(crate) use utils::fetch_wasm_petals;
+
+const PETAL_NAME: &'static str = "chryzantema-pm";
 
 /// Manages active petals and their background worker tasks.
 pub struct PetalManager {
@@ -51,22 +54,36 @@ impl PetalManager {
 
         tokio::spawn(async move {
             while let Some((event, res_tx)) = rx.recv().await {
-                let response = pm_clone
+                let result = match pm_clone
                     .handle_event(&event.event_name, event.payload)
-                    .await;
-                let _ = res_tx.send(response);
+                    .await
+                {
+                    Ok(response) => response,
+                    Err(e) => Types::Error(e.to_string()),
+                };
+
+                if let Err(_sent_val) = res_tx.send(result) {
+                    tracing::warn!(
+                        petal = %event.petal_name,
+                        event = %event.event_name,
+                        "Receiver dropped before response could be delivered."
+                    );
+                }
             }
         });
 
-        self.petal_senders.insert("chryzantema-pm".to_string(), tx);
+        self.petal_senders.insert(PETAL_NAME.to_string(), tx);
     }
 
     /// Registers a type-erased dynamic petal and spawns its dedicated asynchronous background task.
-    pub async fn register_petal(&self, petal: Box<dyn DynamicPetal>) {
+    pub async fn register_petal(
+        &self,
+        petal: Box<dyn DynamicPetal>,
+    ) -> Result<(), ChryzantemaError> {
         let petal_name = petal.name().to_string();
 
         // 1. Fetch metadata and store it in the DashMap
-        let metadata = petal.metadata().await;
+        let metadata = petal.metadata().await?;
         self.petals_metadata.insert(petal_name.clone(), metadata);
 
         // 2. Spawn background worker
@@ -75,27 +92,44 @@ impl PetalManager {
 
         tokio::spawn(async move {
             while let Some((event, res_tx)) = rx.recv().await {
-                let response = match worker_petal
+                let result = match worker_petal
                     .dispatch_event(&event.event_name, event.payload)
                     .await
                 {
-                    Ok(result) => result,
-                    Err(e) => Types::ErrorMessage(format!("Execution failed: {}", e)),
+                    Ok(response) => response,
+                    Err(e) => Types::Error(e.to_string()),
                 };
-                let _ = res_tx.send(response);
+
+                if let Err(_sent_val) = res_tx.send(result) {
+                    tracing::warn!(
+                        petal = %event.petal_name,
+                        event = %event.event_name,
+                        "Receiver dropped before response could be delivered."
+                    );
+                }
             }
         });
 
         self.petal_senders.insert(petal_name, tx);
+        Ok(())
     }
 
-    pub async fn handle_event(&self, event_name: &str, payload: Types) -> Types {
+    pub async fn handle_event(
+        &self,
+        event_name: &str,
+        payload: Types,
+    ) -> Result<Types, ChryzantemaError> {
         match event_name {
             "add" => {
                 if let Types::Message(petal_path) = payload {
                     let path = Path::new(&petal_path);
+
                     if !path.is_file() {
-                        return Types::ErrorMessage(format!("Incorrect path: {}", petal_path));
+                        return Err(ChryzantemaError::Petal {
+                            petal_name: PETAL_NAME.to_string(),
+                            event_name: event_name.to_string(),
+                            source: PetalError::Custom(format!("Incorrect path: {}", petal_path)),
+                        });
                     }
 
                     let is_wasm = path
@@ -105,46 +139,64 @@ impl PetalManager {
                         .unwrap_or(false);
 
                     if !is_wasm {
-                        return Types::ErrorMessage(format!("Incorrect file type: {}", petal_path));
+                        return Err(ChryzantemaError::Petal {
+                            petal_name: PETAL_NAME.to_string(),
+                            event_name: event_name.to_string(),
+                            source: PetalError::Custom(format!(
+                                "Incorrect file type: {}",
+                                petal_path
+                            )),
+                        });
                     }
-
-                    let petal_name = path
+                    let new_petal_name = path
                         .file_stem()
                         .and_then(|stem| stem.to_str())
-                        .unwrap_or("InvalidFileName")
+                        .unwrap_or("unknown")
                         .to_string();
-
-                    match WasmPetal::new(&petal_name, path) {
-                        Ok(petal) => {
-                            self.register_petal(Box::new(petal)).await;
-                            Types::Success
-                        }
-                        Err(e) => Types::ErrorMessage(format!("Petal creation error: {}", e)),
-                    }
+                    let petal = WasmPetal::new(&new_petal_name, path)?;
+                    self.register_petal(Box::new(petal)).await?;
+                    Ok(Types::Success)
                 } else {
-                    Types::ErrorMessage(String::from("Incorrect datatype received"))
+                    Err(ChryzantemaError::Petal {
+                        petal_name: PETAL_NAME.to_string(),
+                        event_name: event_name.to_string(),
+                        source: PetalError::incorrect_dt("Message", &format!("{:?}", payload)),
+                    })
                 }
             }
             "terminate" => {
                 if let Types::Message(petal_name) = payload {
                     if self.petal_senders.remove(&petal_name).is_some() {
-                        self.petals_metadata.remove(&petal_name); // Also clean up metadata
-                        Types::Success
+                        self.petals_metadata.remove(&petal_name);
+                        Ok(Types::Success)
                     } else {
-                        Types::ErrorMessage(format!(
-                            "No petal with name `{}` exists in registry",
-                            petal_name
-                        ))
+                        Err(ChryzantemaError::Petal {
+                            petal_name: PETAL_NAME.to_string(),
+                            event_name: event_name.to_string(),
+                            source: PetalError::Custom(format!(
+                                "No petal with name `{}` exists in registry",
+                                petal_name
+                            )),
+                        })
                     }
                 } else {
-                    Types::ErrorMessage(String::from("Incorrect datatype received"))
+                    Err(ChryzantemaError::Petal {
+                        petal_name: PETAL_NAME.to_string(),
+                        event_name: event_name.to_string(),
+                        source: PetalError::incorrect_dt("Message", &format!("{:?}", payload)),
+                    })
                 }
             }
             "reload" => {
                 if let Types::Message(petal_path) = payload {
                     let path = Path::new(&petal_path);
+
                     if !path.is_file() {
-                        return Types::ErrorMessage(format!("Incorrect path: {}", petal_path));
+                        return Err(ChryzantemaError::Petal {
+                            petal_name: PETAL_NAME.to_string(),
+                            event_name: event_name.to_string(),
+                            source: PetalError::Custom(format!("Incorrect path: {}", petal_path)),
+                        });
                     }
 
                     let is_wasm = path
@@ -154,26 +206,33 @@ impl PetalManager {
                         .unwrap_or(false);
 
                     if !is_wasm {
-                        return Types::ErrorMessage(format!("Incorrect file type: {}", petal_path));
+                        return Err(ChryzantemaError::Petal {
+                            petal_name: PETAL_NAME.to_string(),
+                            event_name: event_name.to_string(),
+                            source: PetalError::Custom(format!(
+                                "Incorrect file type: {}",
+                                petal_path
+                            )),
+                        });
                     }
 
                     let petal_name = path
                         .file_stem()
                         .and_then(|stem| stem.to_str())
-                        .unwrap_or("InvalidFileName")
+                        .unwrap_or("unknown")
                         .to_string();
-
                     self.petal_senders.remove(&petal_name);
                     self.petals_metadata.remove(&petal_name);
 
-                    if let Ok(petal) = WasmPetal::new(&petal_name, path) {
-                        self.register_petal(Box::new(petal)).await;
-                        Types::Success
-                    } else {
-                        Types::ErrorMessage(String::from("Petal creation error"))
-                    }
+                    let petal = WasmPetal::new(&petal_name, path)?;
+                    self.register_petal(Box::new(petal)).await?;
+                    Ok(Types::Success)
                 } else {
-                    Types::ErrorMessage(String::from("Incorrect datatype received"))
+                    Err(ChryzantemaError::Petal {
+                        petal_name: PETAL_NAME.to_string(),
+                        event_name: event_name.to_string(),
+                        source: PetalError::incorrect_dt("Message", &format!("{:?}", payload)),
+                    })
                 }
             }
             "list" => {
@@ -184,25 +243,42 @@ impl PetalManager {
                     .collect();
 
                 if petals.is_empty() {
-                    Types::Message("No petals currently loaded.".to_string())
+                    Ok(Types::Message("No petals currently loaded.".to_string()))
                 } else {
-                    Types::Message(format!("Active petals: {}", petals.join(", ")))
+                    Ok(Types::Message(format!(
+                        "Active petals: {}",
+                        petals.join(", ")
+                    )))
                 }
             }
             "metadata" => {
                 if let Types::Message(petal_name) = payload {
                     if let Some(meta) = self.petals_metadata.get(&petal_name) {
                         match serde_json::to_value(&*meta) {
-                            Ok(val) => Types::Custom(val),
-                            Err(e) => {
-                                Types::ErrorMessage(format!("Failed to serialize metadata: {}", e))
-                            }
+                            Ok(val) => Ok(Types::Custom(val)),
+                            Err(e) => Err(ChryzantemaError::serialization(
+                                &*meta,
+                                &PETAL_NAME,
+                                event_name,
+                                e,
+                            )),
                         }
                     } else {
-                        Types::ErrorMessage(format!("No metadata found for petal: {}", petal_name))
+                        Err(ChryzantemaError::Petal {
+                            petal_name: PETAL_NAME.to_string(),
+                            event_name: event_name.to_string(),
+                            source: PetalError::Custom(format!(
+                                "No metadata found for petal: {}",
+                                petal_name
+                            )),
+                        })
                     }
                 } else {
-                    Types::ErrorMessage(String::from("Incorrect datatype received for metadata"))
+                    Err(ChryzantemaError::Petal {
+                        petal_name: PETAL_NAME.to_string(),
+                        event_name: event_name.to_string(),
+                        source: PetalError::incorrect_dt("Message", &format!("{:?}", payload)),
+                    })
                 }
             }
             "list_tools_full" => {
@@ -212,19 +288,25 @@ impl PetalManager {
                     let petal_name = entry.key();
                     let metadata = entry.value();
 
-                    // Use the new helper to get properly prefixed ToolDefinitions
                     for tool_def in metadata.get_all_tool_definitions(petal_name) {
-                        if let Ok(val) = serde_json::to_value(tool_def) {
-                            all_tools.push(val);
+                        match serde_json::to_value(&tool_def) {
+                            Ok(val) => all_tools.push(val),
+                            Err(e) => {
+                                return Err(ChryzantemaError::serialization(
+                                    &tool_def,
+                                    &PETAL_NAME,
+                                    event_name,
+                                    e,
+                                ));
+                            }
                         }
                     }
                 }
 
-                Types::Custom(serde_json::Value::Array(all_tools))
+                Ok(Types::Custom(serde_json::Value::Array(all_tools)))
             }
             "get_tool" => {
                 if let Types::Message(tool_query) = payload {
-                    // Expecting format "petal_name::tool_name"
                     let parts: Vec<&str> = tool_query.splitn(2, "::").collect();
 
                     if parts.len() == 2 {
@@ -234,32 +316,54 @@ impl PetalManager {
                         if let Some(meta) = self.petals_metadata.get(petal_name) {
                             if let Some(tool_info) = meta.events.get(tool_name) {
                                 match serde_json::to_value(tool_info) {
-                                    Ok(val) => Types::Custom(val),
-                                    Err(e) => Types::ErrorMessage(format!(
-                                        "Failed to serialize tool info: {}",
-                                        e
+                                    Ok(val) => Ok(Types::Custom(val)),
+                                    Err(e) => Err(ChryzantemaError::serialization(
+                                        tool_info, petal_name, event_name, e,
                                     )),
                                 }
                             } else {
-                                Types::ErrorMessage(format!(
-                                    "Tool '{}' not found in petal '{}'",
-                                    tool_name, petal_name
-                                ))
+                                Err(ChryzantemaError::Petal {
+                                    petal_name: petal_name.to_string(),
+                                    event_name: event_name.to_string(),
+                                    source: PetalError::Custom(format!(
+                                        "Tool '{}' not found in petal '{}'",
+                                        tool_name, petal_name
+                                    )),
+                                })
                             }
                         } else {
-                            Types::ErrorMessage(format!("Petal '{}' not found", petal_name))
+                            Err(ChryzantemaError::Petal {
+                                petal_name: petal_name.to_string(),
+                                event_name: event_name.to_string(),
+                                source: PetalError::Custom(format!(
+                                    "Petal '{}' not found",
+                                    petal_name
+                                )),
+                            })
                         }
                     } else {
-                        Types::ErrorMessage(
-                            "Invalid tool query format. Expected 'petal_name::tool_name'"
-                                .to_string(),
-                        )
+                        Err(ChryzantemaError::Petal {
+                            petal_name: "chryzantema-pm".to_string(),
+                            event_name: event_name.to_string(),
+                            source: PetalError::Custom(
+                                "Invalid tool query format. Expected 'petal_name::tool_name'"
+                                    .to_string(),
+                            ),
+                        })
                     }
                 } else {
-                    Types::ErrorMessage(String::from("Incorrect datatype received for get_tool"))
+                    Err(ChryzantemaError::Petal {
+                        petal_name: "chryzantema-pm".to_string(),
+                        event_name: event_name.to_string(),
+                        source: PetalError::incorrect_dt("Message", &format!("{:?}", payload)),
+                    })
                 }
             }
-            _ => Types::ErrorMessage(format!("Unknown PetalManager event: {}", event_name)),
+            _ => Err(ChryzantemaError::Petal {
+                petal_name: "Manager".to_string(),
+                event_name: event_name.to_string(),
+                source: PetalError::Custom(format!("Unknown PetalManager event: {}", event_name)),
+            }),
         }
     }
 }

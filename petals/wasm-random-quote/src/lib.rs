@@ -26,9 +26,7 @@ pub fn get_random_quote(_json_input: Json<Types>) -> FnResult<Json<Types>> {
         let formatted = format!("\"{}\" — {}", item.q, item.a);
         Ok(Json(Types::Message(formatted)))
     } else {
-        Ok(Json(Types::ErrorMessage(
-            "Empty response from API".to_string(),
-        )))
+        Ok(Json(Types::Error("Empty response from API".to_string())))
     }
 }
 

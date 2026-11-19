@@ -10,6 +10,7 @@ chryzantema-traits.workspace = true
 chryzantema-config.workspace = true
 chryzantema-types.workspace = true
 chryzantema-petal.workspace = true
+chryzantema-error = { workspace = true, features = ["chryzantema-error"] }
 
 # External third-party dependencies
 anyhow = "1.0.101"
@@ -19,11 +20,11 @@ directories = "6.0.0"
 encoding_rs = "0.8.35"
 hf-hub = { version = "0.5.0", features = ["tokio"] }
 linkme = "0.3.36"
-llama-cpp-2 = { version = "0.1.140", features = ["cuda"] }
+llama-cpp-2 = { version = "=0.1.140", features = ["cuda"] }
 ouroboros = "0.18.5"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
-tokio = { version = "1.50.0", features = ["full"] }
+tokio = { version = "1.54.1", features = ["full"] }
 tracing = "0.1.44"
 regex = "1.13.1"
 minijinja = "3.0.5"

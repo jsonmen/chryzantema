@@ -16,10 +16,10 @@ const CHATS_FILE: &str = "chats.json";
 #[plugin_fn]
 pub fn create_chat(payload: Types) -> FnResult<Types> {
     let chat_payload = match payload {
-        Types::Custom(value) => serde_json::from_value::<ChatEntry>(value.clone())
+        Types::Value(value) => serde_json::from_value::<ChatEntry>(value.clone())
             .map_err(|e| PetalError::payload_de(&value, e)),
         _ => Err(PetalError::incorrect_dt(
-            "Types::Custom".to_string(),
+            "Types::Value".to_string(),
             format!("Types::{:?}", &payload),
         )),
     }?;
@@ -52,11 +52,12 @@ pub fn create_chat(payload: Types) -> FnResult<Types> {
 
 #[plugin_fn]
 pub fn remove_chat(payload: Types) -> FnResult<Types> {
+    // Strings now arrive wrapped in `Types::Value(serde_json::Value::String(_))`.
     let chat_id_to_remove = match payload {
-        Types::Message(m) => m,
+        Types::Value(serde_json::Value::String(m)) => m,
         _ => {
             return Err(PetalError::incorrect_dt(
-                "Types::Message (chat ID)".to_string(),
+                "Types::Value(String) (chat ID)".to_string(),
                 format!("Types::{:?}", &payload),
             ))?;
         }
@@ -92,10 +93,10 @@ pub fn remove_chat(payload: Types) -> FnResult<Types> {
 #[plugin_fn]
 pub fn get_chat(payload: Types) -> FnResult<Types> {
     let chat_id = match payload {
-        Types::Message(m) => m,
+        Types::Value(serde_json::Value::String(m)) => m,
         _ => {
             return Err(PetalError::incorrect_dt(
-                "Types::Message (chat ID)".to_string(),
+                "Types::Value(String) (chat ID)".to_string(),
                 format!("Types::{:?}", &payload),
             ))?;
         }
@@ -113,7 +114,7 @@ pub fn get_chat(payload: Types) -> FnResult<Types> {
 
     if let Some(entry) = current_chats.get(&chat_id) {
         let json_value = serde_json::to_value(entry).map_err(|e| PetalError::json_ser(entry, e))?;
-        Ok(Types::Custom(json_value))
+        Ok(Types::Value(json_value))
     } else {
         Err(PetalError::custom(&format!(
             "Chat '{}' does not exist in host registry",
@@ -145,7 +146,7 @@ pub fn list_chats(_payload: Types) -> FnResult<Types> {
     let json_value =
         serde_json::to_value(&chat_list).map_err(|e| PetalError::json_ser(&chat_list, e))?;
 
-    Ok(Types::Custom(json_value))
+    Ok(Types::Value(json_value))
 }
 
 #[plugin_fn]

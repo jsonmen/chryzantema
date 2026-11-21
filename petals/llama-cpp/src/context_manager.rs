@@ -32,7 +32,7 @@ impl<'a> ContextManager<'a> {
         tool_blocklist: Option<Vec<String>>,
     ) -> Result<Self, InferenceError> {
         let settings = PUBLIC_SERVER_CONFIG.get().ok_or_else(|| {
-            InferenceError::Config("Can't get server config in llama-cpp".to_string())
+            InferenceError::config("Can't get server config in llama-cpp", None::<String>)
         })?;
 
         let socket = UnixStream::connect(&settings.socket_path).await?;
@@ -59,7 +59,9 @@ impl<'a> ContextManager<'a> {
         let event = Event {
             petal_name: "chryzantema-pm".to_string(),
             event_name: "list_tools_full".to_string(),
-            payload: chryzantema_types::Types::Message(String::new()),
+            // The `list_tools_full` handler does not read the payload,
+            // so `Trigger` is the semantically correct "no data" choice.
+            payload: chryzantema_types::Types::Trigger,
         };
 
         send_event(&mut self.writer, &event).await?;
@@ -70,7 +72,7 @@ impl<'a> ContextManager<'a> {
         // usable name count as non-matching (they only survive when no filter
         // is configured at all).
         let all_tools: Vec<(Option<String>, String)> = match response.payload {
-            chryzantema_types::Types::Custom(value) => match value.as_array() {
+            chryzantema_types::Types::Value(value) => match value.as_array() {
                 Some(arr) => arr
                     .iter()
                     .map(|tool| {
@@ -132,7 +134,7 @@ impl<'a> ContextManager<'a> {
     /// - `petal::event` -> matches exactly that one tool
     /// - `petal` -> matches every tool of that petal (prefix `petal::`)
     /// - a bare event name can never match anything: without `::` a pattern
-    /// is always read as a petal name, never as an event name
+    ///   is always read as a petal name, never as an event name
     fn tool_matches(tool_name: &str, pattern: &str) -> bool {
         if tool_name == pattern {
             return true;
@@ -226,16 +228,16 @@ impl<'a> ContextManager<'a> {
         };
 
         let (petal_name, event_name) = function_name.split_once("::").ok_or_else(|| {
-            InferenceError::ToolParse(format!(
-                "Invalid function name '{}'. Expected 'petal_name::event_name'",
-                function_name
-            ))
+            InferenceError::tool_parse(
+                &function_name,
+                "Invalid function name. Expected 'petal_name::event_name'",
+            )
         })?;
 
         let event = Event {
             petal_name: petal_name.to_string(),
             event_name: event_name.to_string(),
-            payload: chryzantema_types::Types::Custom(serde_json::Value::Object(parameters)),
+            payload: chryzantema_types::Types::Value(serde_json::Value::Object(parameters)),
         };
 
         let rendered = tokio::task::block_in_place(|| {
@@ -243,9 +245,11 @@ impl<'a> ContextManager<'a> {
                 send_event(&mut self.writer, &event).await?;
                 let response = receive_event(&mut self.reader).await?;
                 Ok::<String, InferenceError>(match response.payload {
-                    chryzantema_types::Types::Message(msg) => msg,
                     chryzantema_types::Types::Error(err) => format!("Error: {}", err),
-                    chryzantema_types::Types::Custom(val) => val.to_string(),
+                    // Preserve prior `Types::Message(msg) => msg` behaviour for
+                    // tools that now return their text as `Value(String)`.
+                    chryzantema_types::Types::Value(serde_json::Value::String(s)) => s,
+                    chryzantema_types::Types::Value(val) => val.to_string(),
                     _ => "Tool executed successfully.".to_string(),
                 })
             })
@@ -288,7 +292,7 @@ impl<'a> ContextManager<'a> {
         let tool_call_end = caps
             .get(0)
             .ok_or_else(|| {
-                InferenceError::ToolParse("function_regex produced no full match".to_string())
+                InferenceError::tool_parse(text, "function_regex produced no full match")
             })?
             .end();
 
@@ -296,7 +300,7 @@ impl<'a> ContextManager<'a> {
             let name = caps
                 .get(1)
                 .ok_or_else(|| {
-                    InferenceError::ToolParse("function_regex missing name group".to_string())
+                    InferenceError::tool_parse(text, "function_regex missing name group")
                 })?
                 .as_str()
                 .to_string();
@@ -313,7 +317,7 @@ impl<'a> ContextManager<'a> {
                 .map(|m| m.as_str())
                 .or_else(|| caps.get(0).map(|m| m.as_str()))
                 .ok_or_else(|| {
-                    InferenceError::ToolParse("function_regex produced empty match".to_string())
+                    InferenceError::tool_parse(text, "function_regex produced empty match")
                 })?;
             let (name, params) = Self::parse_json_envelope(body)?;
             Ok(Some((tool_call_end, name, params)))
@@ -345,14 +349,14 @@ impl<'a> ContextManager<'a> {
             return Ok(Map::new());
         }
         let parsed: serde_json::Value =
-            serde_json::from_str(trimmed).map_err(|e| InferenceError::InvalidJson(e))?;
+            serde_json::from_str(trimmed).map_err(|e| InferenceError::invalid_json(trimmed, e))?;
         match parsed {
             serde_json::Value::Object(m) => Ok(m),
             serde_json::Value::Null => Ok(Map::new()),
-            other => Err(InferenceError::InvalidArgumentsType(format!(
-                "arguments must be a JSON object, got {}",
-                other
-            ))),
+            other => Err(InferenceError::invalid_arguments_type(
+                "JSON object",
+                other.to_string(),
+            )),
         }
     }
 
@@ -365,15 +369,15 @@ impl<'a> ContextManager<'a> {
     ) -> Result<(String, Map<String, serde_json::Value>), InferenceError> {
         let trimmed = body.trim();
         let parsed: serde_json::Value =
-            serde_json::from_str(trimmed).map_err(|e| InferenceError::InvalidJson(e))?;
+            serde_json::from_str(trimmed).map_err(|e| InferenceError::invalid_json(trimmed, e))?;
 
         let mut map = match parsed {
             serde_json::Value::Object(m) => m,
             other => {
-                return Err(InferenceError::ToolParse(format!(
-                    "tool call body must be a JSON object, got {}",
-                    other
-                )));
+                return Err(InferenceError::tool_parse(
+                    trimmed,
+                    format!("tool call body must be a JSON object, got {}", other),
+                ));
             }
         };
 
@@ -394,16 +398,18 @@ impl<'a> ContextManager<'a> {
                 match serde_json::from_str::<serde_json::Value>(&s) {
                     Ok(serde_json::Value::Object(m)) => m,
                     _ => {
-                        return Err(InferenceError::ToolParse(
-                            "'arguments' string is not a JSON object".to_string(),
+                        return Err(InferenceError::tool_parse(
+                            &s,
+                            "'arguments' string is not a JSON object",
                         ));
                     }
                 }
             }
             serde_json::Value::Null => Map::new(),
-            _ => {
-                return Err(InferenceError::ToolParse(
-                    "'arguments' field must be an object".to_string(),
+            other => {
+                return Err(InferenceError::tool_parse(
+                    other.to_string(),
+                    "'arguments' field must be an object",
                 ));
             }
         };

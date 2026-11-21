@@ -17,10 +17,10 @@ const MODELS_FILE: &str = "chats.json";
 #[plugin_fn]
 pub fn add_model(payload: Types) -> FnResult<Types> {
     let mut model_payload = match payload {
-        Types::Custom(value) => serde_json::from_value::<ModelMetadata>(value.clone())
+        Types::Value(value) => serde_json::from_value::<ModelMetadata>(value.clone())
             .map_err(|e| PetalError::payload_de(&value, e)),
         _ => Err(PetalError::incorrect_dt(
-            "Types::Custom".to_string(),
+            "Types::Value".to_string(),
             format!("Types::{:?}", &payload),
         )),
     }?;
@@ -73,11 +73,12 @@ pub fn add_model(payload: Types) -> FnResult<Types> {
 
 #[plugin_fn]
 pub fn remove_model(payload: Types) -> FnResult<Types> {
+    // Strings now arrive wrapped in `Types::Value(serde_json::Value::String(_))`.
     let model_to_remove = match payload {
-        Types::Message(m) => m,
+        Types::Value(serde_json::Value::String(m)) => m,
         _ => {
             return Err(PetalError::incorrect_dt(
-                "Types::Message (model name)".to_string(),
+                "Types::Value(String) (model name)".to_string(),
                 format!("Types::{:?}", &payload),
             )
             .into());
@@ -89,7 +90,10 @@ pub fn remove_model(payload: Types) -> FnResult<Types> {
         serde_json::from_str(&json_content).map_err(|e| PetalError::json_de(&json_content, e))?;
 
     if current_models.remove(&model_to_remove).is_none() {
-        return Err(PetalError::custom("Model '{}' not found in host registry"))?;
+        return Err(PetalError::custom(format!(
+            "Model '{}' not found in host registry",
+            model_to_remove
+        )))?;
     }
 
     let updated_file_content = serde_json::to_string_pretty(&current_models)
@@ -105,10 +109,10 @@ pub fn remove_model(payload: Types) -> FnResult<Types> {
 #[plugin_fn]
 pub fn get_model(payload: Types) -> FnResult<Types> {
     let model_name = match payload {
-        Types::Message(m) => m,
+        Types::Value(serde_json::Value::String(m)) => m,
         _ => {
             return Err(PetalError::incorrect_dt(
-                "Types::Message (model name)".to_string(),
+                "Types::Value(String) (model name)".to_string(),
                 format!("Types::{:?}", &payload),
             )
             .into());
@@ -134,11 +138,12 @@ pub fn get_model(payload: Types) -> FnResult<Types> {
         let json_value =
             serde_json::to_value(&metadata).map_err(|e| PetalError::json_ser(&metadata, e))?;
 
-        Ok(Types::Custom(json_value))
+        Ok(Types::Value(json_value))
     } else {
-        Err(PetalError::custom(
+        Err(PetalError::custom(format!(
             "Model '{}' does not exist in host registry",
-        ))?
+            model_name
+        )))?
     }
 }
 
@@ -153,7 +158,7 @@ pub fn list_models(_payload: Types) -> FnResult<Types> {
     let json_value =
         serde_json::to_value(&model_names).map_err(|e| PetalError::json_ser(&model_names, e))?;
 
-    Ok(Types::Custom(json_value))
+    Ok(Types::Value(json_value))
 }
 
 #[plugin_fn]

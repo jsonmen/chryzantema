@@ -4,10 +4,11 @@ use crate::utils;
 use chryzantema_error::InferenceError;
 use chryzantema_petal::Petal;
 use chryzantema_proto::{
-    ChatMetadata, LlamaContext as ProtoLlamaContext, ModelMetadata, ModelParameters,
+    ChatMetadata, LlamaContext as ProtoLlamaContext, ModelMetadata, ModelParameters, Prompt,
 };
 use chryzantema_types::Types;
 use llama_cpp_2::model::LlamaModel;
+use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -33,37 +34,39 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         let default_model_key = ctx.current_model_name.clone();
 
         Box::pin(async move {
-            let Types::ChatMessage { role, message } = payload else {
-                return Err(
-                    InferenceError::ToolParse("Wrong data type for 'ask'".to_string()).into(),
-                );
+            let Types::Value(value) = payload else {
+                return Err(InferenceError::custom(
+                    "Wrong data type for 'ask': expected Types::Value",
+                )
+                .into());
             };
 
             let mut sessions = active_sessions.lock().map_err(|_| {
                 InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
             })?;
+            let prompt: Prompt =
+                serde_json::from_value(value).map_err(|e| InferenceError::from(e))?;
 
             let session = get_active_session_mut(&mut sessions, &default_model_key)?;
-            let result_text = session.ask(role, message)?;
-            Ok(Types::Message(result_text))
+            let result_text = session.ask(prompt.role, prompt.message)?;
+            Ok(Types::Value(json!({ "response": result_text })))
         })
     });
 
-    // --- Event: load_chat (with automatic context session creation & metadata extraction) ---
+    // --- Event: load_chat ---
     plugin.register_event("load_chat", |payload, ctx| {
         let active_sessions = ctx.active_sessions.clone();
         let default_model_key = ctx.current_model_name.clone();
 
         Box::pin(async move {
-            let Types::Custom(value) = payload else {
-                return Err(InferenceError::ToolParse(
-                    "Expected Types::Custom payload for load_chat".to_string(),
-                )
-                .into());
+            let Types::Value(value) = payload else {
+                return Err(
+                    InferenceError::custom("Expected Types::Value payload for load_chat").into(),
+                );
             };
 
             let meta_payload: ChatMetadata =
-                serde_json::from_value(value).map_err(InferenceError::InvalidJson)?;
+                serde_json::from_value(value).map_err(|e| InferenceError::from(e))?;
 
             // 1. Extract session template parameters in a short-lived block (drops mutex immediately)
             let (chat_template, func_regex, param_regex) = {
@@ -98,7 +101,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             let tool_allowlist = meta_payload.tool_allowlist.clone();
             let tool_blocklist = meta_payload.tool_blocklist.clone();
 
-            // 3. Perform asynchronous ContextManager creation and tool initialization without holding any locks
+            // 3. Perform async ContextManager creation without holding any locks
             let mut context_manager = ContextManager::new(
                 system_prompt,
                 chat_template,
@@ -149,7 +152,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             let session = get_active_session_mut(&mut sessions, &current_model_name)?;
             let list = session.list_context_sessions();
 
-            Ok(Types::Custom(
+            Ok(Types::Value(
                 serde_json::to_value(list).map_err(|e| InferenceError::from(e))?,
             ))
         })
@@ -168,7 +171,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             let session = get_active_session_mut(&mut sessions, &current_model_name)?;
             let history = session.get_current_history()?;
 
-            Ok(Types::Custom(
+            Ok(Types::Value(
                 serde_json::to_value(history).map_err(|e| InferenceError::from(e))?,
             ))
         })
@@ -181,21 +184,21 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
-            let Types::Custom(value) = payload else {
-                return Err(InferenceError::ToolParse(
-                    "Expected Types::Custom containing ModelEntry payload".to_string(),
+            let Types::Value(value) = payload else {
+                return Err(InferenceError::custom(
+                    "Expected Types::Value containing ModelEntry payload",
                 )
                 .into());
             };
 
             let model_meta: ModelMetadata =
-                serde_json::from_value(value).map_err(InferenceError::InvalidJson)?;
+                serde_json::from_value(value).map_err(|e| InferenceError::from(e))?;
 
             let (path_str, params) = match model_meta.params {
                 ModelParameters::LlamaCpp { path, params } => (path, params),
                 _ => {
-                    return Err(InferenceError::ToolParse(
-                        "llama-cpp petal only supports ModelMeta::LlamaCpp".to_string(),
+                    return Err(InferenceError::custom(
+                        "llama-cpp petal only supports ModelMeta::LlamaCpp",
                     )
                     .into());
                 }
@@ -250,10 +253,12 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         let active_sessions = ctx.active_sessions.clone();
 
         Box::pin(async move {
-            let Types::Message(model_name) = payload else {
-                return Err(
-                    InferenceError::ToolParse("Wrong data type for 'unload'".to_string()).into(),
-                );
+            // `Types::Message(String)` was removed; model name now arrives as a JSON string.
+            let Types::Value(serde_json::Value::String(model_name)) = payload else {
+                return Err(InferenceError::custom(
+                    "Wrong data type for 'unload': expected Types::Value(String)",
+                )
+                .into());
             };
 
             let mut sessions = active_sessions.lock().map_err(|_| {
@@ -279,7 +284,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
             let keys: Vec<String> = sessions.keys().cloned().collect();
 
-            Ok(Types::Custom(
+            Ok(Types::Value(
                 serde_json::to_value(keys).map_err(|e| InferenceError::from(e))?,
             ))
         })
@@ -291,9 +296,9 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
-            let Types::Message(session_name) = payload else {
-                return Err(InferenceError::ToolParse(
-                    "Expected Types::Message containing session_name".to_string(),
+            let Types::Value(serde_json::Value::String(session_name)) = payload else {
+                return Err(InferenceError::custom(
+                    "Expected Types::Value(String) containing session_name",
                 )
                 .into());
             };
@@ -321,17 +326,17 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
-            let Types::Custom(value) = payload else {
-                return Err(InferenceError::ToolParse(
-                    "Expected Types::Custom containing LlamaContext payload".to_string(),
+            let Types::Value(value) = payload else {
+                return Err(InferenceError::custom(
+                    "Expected Types::Value containing LlamaContext payload",
                 )
                 .into());
             };
 
             let llama_ctx_meta: ProtoLlamaContext =
-                serde_json::from_value(value).map_err(InferenceError::InvalidJson)?;
+                serde_json::from_value(value).map_err(|e| InferenceError::from(e))?;
 
-            // 1. Extract session parameters inside a brief inner block so the MutexGuard drops immediately
+            // 1. Extract session parameters inside a brief inner block so the MutexGuard drops
             let (chat_template, func_regex, param_regex) = {
                 let sessions = active_sessions.lock().map_err(|_| {
                     InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
@@ -353,7 +358,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 })
             };
 
-            // 2. Perform asynchronous initialization without holding any mutex locks across `.await`
+            // 2. Async initialization without holding any mutex locks across `.await`
             let mut context_manager = ContextManager::new(
                 llama_ctx_meta.system_prompt,
                 chat_template,
@@ -385,15 +390,15 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
-            let Types::Custom(value) = payload else {
-                return Err(InferenceError::ToolParse(
-                    "Expected Types::Custom containing LlamaContext payload".to_string(),
+            let Types::Value(value) = payload else {
+                return Err(InferenceError::custom(
+                    "Expected Types::Value containing LlamaContext payload",
                 )
                 .into());
             };
 
             let llama_ctx_meta: ProtoLlamaContext =
-                serde_json::from_value(value).map_err(InferenceError::InvalidJson)?;
+                serde_json::from_value(value).map_err(|e| InferenceError::from(e))?;
 
             // 1. Extract session parameters and drop lock immediately
             let (chat_template, func_regex, param_regex) = {
@@ -453,28 +458,43 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
-            let Types::Message(target_ctx_name) = payload else {
-                return Err(InferenceError::ToolParse(
-                    "Expected Types::Message containing context session name".to_string(),
+            let Types::Value(serde_json::Value::String(target_ctx_name)) = payload else {
+                return Err(InferenceError::custom(
+                    "Expected Types::Value(String) containing context session name",
                 )
                 .into());
+            };
+
+            // Resolve current session name up front so we can build a proper
+            // ContextNotFound { session, context } error if needed.
+            let session_name = {
+                let guard = current_model_name.lock().map_err(|_| {
+                    InferenceError::MutexPoisoned("current_model_name mutex poisoned".to_string())
+                })?;
+                guard.as_ref().ok_or(InferenceError::NoActiveModel)?.clone()
             };
 
             let mut sessions = active_sessions.lock().map_err(|_| {
                 InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
             })?;
 
-            let session = get_active_session_mut(&mut sessions, &current_model_name)?;
+            let session = sessions
+                .get_mut(&session_name)
+                .ok_or_else(|| InferenceError::SessionNotFound(session_name.clone()))?;
 
             let context_exists =
                 session.with(|fields| fields.contexts.contains_key(&target_ctx_name));
 
             if !context_exists {
-                return Err(InferenceError::ContextNotFound(target_ctx_name).into());
+                return Err(InferenceError::ContextNotFound {
+                    session: session_name,
+                    context: target_ctx_name,
+                }
+                .into());
             }
 
             session.with_mut(|fields| {
-                *fields.current_context_name = target_ctx_name.clone();
+                *fields.current_context_name = target_ctx_name;
             });
 
             Ok(Types::Success)
@@ -488,8 +508,8 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
         Box::pin(async move {
             if !matches!(payload, Types::Trigger) {
-                return Err(InferenceError::ToolParse(
-                    "Invalid payload type. Expected Types::Trigger".into(),
+                return Err(InferenceError::custom(
+                    "Invalid payload type. Expected Types::Trigger",
                 )
                 .into());
             }
@@ -512,8 +532,8 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
         Box::pin(async move {
             if !matches!(payload, Types::Trigger) {
-                return Err(InferenceError::ToolParse(
-                    "Invalid payload type. Expected Types::Trigger".into(),
+                return Err(InferenceError::custom(
+                    "Invalid payload type. Expected Types::Trigger",
                 )
                 .into());
             }

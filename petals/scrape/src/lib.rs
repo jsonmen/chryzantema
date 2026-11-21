@@ -23,10 +23,10 @@ pub struct FetchResult {
 #[plugin_fn]
 pub fn fetch_page(payload: Types) -> FnResult<Types> {
     let fetch_payload = match payload {
-        Types::Custom(value) => serde_json::from_value::<FetchPayload>(value.clone())
+        Types::Value(value) => serde_json::from_value::<FetchPayload>(value.clone())
             .map_err(|e| PetalError::payload_de(&value, e)),
         _ => Err(PetalError::incorrect_dt(
-            "Types::Custom".to_string(),
+            "Types::Value".to_string(),
             format!("Types::{:?}", &payload),
         )),
     }?;
@@ -61,7 +61,7 @@ pub fn fetch_page(payload: Types) -> FnResult<Types> {
 
     let json_value = serde_json::to_value(&result).map_err(|e| PetalError::json_ser(&result, e))?;
 
-    Ok(Types::Custom(json_value))
+    Ok(Types::Value(json_value))
 }
 
 #[plugin_fn]

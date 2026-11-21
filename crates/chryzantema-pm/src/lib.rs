@@ -47,6 +47,7 @@ impl PetalManager {
             petals_metadata: Arc::new(DashMap::new()),
         }
     }
+
     /// Registers PetalManager as a petal
     pub async fn register_pm_petal(self: Arc<Self>) {
         let (tx, mut rx) = mpsc::channel::<(Event, oneshot::Sender<Types>)>(32);
@@ -121,7 +122,8 @@ impl PetalManager {
     ) -> Result<Types, ChryzantemaError> {
         match event_name {
             "add" => {
-                if let Types::Message(petal_path) = payload {
+                // String payloads now live inside `Types::Value(serde_json::Value::String(_))`.
+                if let Types::Value(serde_json::Value::String(petal_path)) = payload {
                     let path = Path::new(&petal_path);
 
                     if !path.is_file() {
@@ -160,12 +162,15 @@ impl PetalManager {
                     Err(ChryzantemaError::Petal {
                         petal_name: PETAL_NAME.to_string(),
                         event_name: event_name.to_string(),
-                        source: PetalError::incorrect_dt("Message", &format!("{:?}", payload)),
+                        source: PetalError::incorrect_dt(
+                            "Value(String)",
+                            &format!("{:?}", payload),
+                        ),
                     })
                 }
             }
             "terminate" => {
-                if let Types::Message(petal_name) = payload {
+                if let Types::Value(serde_json::Value::String(petal_name)) = payload {
                     if self.petal_senders.remove(&petal_name).is_some() {
                         self.petals_metadata.remove(&petal_name);
                         Ok(Types::Success)
@@ -183,12 +188,15 @@ impl PetalManager {
                     Err(ChryzantemaError::Petal {
                         petal_name: PETAL_NAME.to_string(),
                         event_name: event_name.to_string(),
-                        source: PetalError::incorrect_dt("Message", &format!("{:?}", payload)),
+                        source: PetalError::incorrect_dt(
+                            "Value(String)",
+                            &format!("{:?}", payload),
+                        ),
                     })
                 }
             }
             "reload" => {
-                if let Types::Message(petal_path) = payload {
+                if let Types::Value(serde_json::Value::String(petal_path)) = payload {
                     let path = Path::new(&petal_path);
 
                     if !path.is_file() {
@@ -231,7 +239,10 @@ impl PetalManager {
                     Err(ChryzantemaError::Petal {
                         petal_name: PETAL_NAME.to_string(),
                         event_name: event_name.to_string(),
-                        source: PetalError::incorrect_dt("Message", &format!("{:?}", payload)),
+                        source: PetalError::incorrect_dt(
+                            "Value(String)",
+                            &format!("{:?}", payload),
+                        ),
                     })
                 }
             }
@@ -242,20 +253,18 @@ impl PetalManager {
                     .map(|entry| entry.key().clone())
                     .collect();
 
-                if petals.is_empty() {
-                    Ok(Types::Message("No petals currently loaded.".to_string()))
+                let message = if petals.is_empty() {
+                    "No petals currently loaded.".to_string()
                 } else {
-                    Ok(Types::Message(format!(
-                        "Active petals: {}",
-                        petals.join(", ")
-                    )))
-                }
+                    format!("Active petals: {}", petals.join(", "))
+                };
+                Ok(Types::Value(serde_json::Value::String(message)))
             }
             "metadata" => {
-                if let Types::Message(petal_name) = payload {
+                if let Types::Value(serde_json::Value::String(petal_name)) = payload {
                     if let Some(meta) = self.petals_metadata.get(&petal_name) {
                         match serde_json::to_value(&*meta) {
-                            Ok(val) => Ok(Types::Custom(val)),
+                            Ok(val) => Ok(Types::Value(val)),
                             Err(e) => Err(ChryzantemaError::serialization(
                                 &*meta,
                                 &PETAL_NAME,
@@ -277,7 +286,10 @@ impl PetalManager {
                     Err(ChryzantemaError::Petal {
                         petal_name: PETAL_NAME.to_string(),
                         event_name: event_name.to_string(),
-                        source: PetalError::incorrect_dt("Message", &format!("{:?}", payload)),
+                        source: PetalError::incorrect_dt(
+                            "Value(String)",
+                            &format!("{:?}", payload),
+                        ),
                     })
                 }
             }
@@ -303,10 +315,10 @@ impl PetalManager {
                     }
                 }
 
-                Ok(Types::Custom(serde_json::Value::Array(all_tools)))
+                Ok(Types::Value(serde_json::Value::Array(all_tools)))
             }
             "get_tool" => {
-                if let Types::Message(tool_query) = payload {
+                if let Types::Value(serde_json::Value::String(tool_query)) = payload {
                     let parts: Vec<&str> = tool_query.splitn(2, "::").collect();
 
                     if parts.len() == 2 {
@@ -316,7 +328,7 @@ impl PetalManager {
                         if let Some(meta) = self.petals_metadata.get(petal_name) {
                             if let Some(tool_info) = meta.events.get(tool_name) {
                                 match serde_json::to_value(tool_info) {
-                                    Ok(val) => Ok(Types::Custom(val)),
+                                    Ok(val) => Ok(Types::Value(val)),
                                     Err(e) => Err(ChryzantemaError::serialization(
                                         tool_info, petal_name, event_name, e,
                                     )),
@@ -355,7 +367,10 @@ impl PetalManager {
                     Err(ChryzantemaError::Petal {
                         petal_name: "chryzantema-pm".to_string(),
                         event_name: event_name.to_string(),
-                        source: PetalError::incorrect_dt("Message", &format!("{:?}", payload)),
+                        source: PetalError::incorrect_dt(
+                            "Value(String)",
+                            &format!("{:?}", payload),
+                        ),
                     })
                 }
             }
@@ -376,7 +391,6 @@ pub struct PetalCliManager {
 
 impl PetalCliManager {
     /// Maps a petal name to its pre-boxed CLI implementation.
-    /// This allows the initialization block to feed trait objects directly from the distributed slice.
     pub fn register_petal(&mut self, petal_name: &str, handler: Box<dyn PetalCli>) {
         self.handlers.insert(petal_name.to_string(), handler);
     }
@@ -394,13 +408,11 @@ impl PetalCliManager {
 
     /// Matches the incoming CLI terminal parameters to the targeted plugin, returning an execution event payload.
     pub fn get_petal_event(&self, name: &str, matches: &clap::ArgMatches) -> anyhow::Result<Event> {
-        // Find petal CLI handler by petal name
         let petal = self
             .handlers
             .get(name)
             .ok_or_else(|| anyhow::anyhow!("Petal '{}' not found", name))?;
 
-        // Convert CLI arguments into a system Event
         petal
             .handle_matches(matches)
             .ok_or_else(|| anyhow::anyhow!("Invalid arguments for petal '{}'", name))

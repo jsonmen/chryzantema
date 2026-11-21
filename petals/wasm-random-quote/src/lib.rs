@@ -1,6 +1,7 @@
 use chryzantema_types::Types;
 use extism_pdk::*;
 use serde::Deserialize;
+
 // ZenQuotes schema structure
 #[derive(Deserialize)]
 struct ZenQuote {
@@ -24,7 +25,7 @@ pub fn get_random_quote(_json_input: Json<Types>) -> FnResult<Json<Types>> {
 
     if let Some(item) = quotes.first() {
         let formatted = format!("\"{}\" — {}", item.q, item.a);
-        Ok(Json(Types::Message(formatted)))
+        Ok(Json(Types::Value(serde_json::Value::String(formatted))))
     } else {
         Ok(Json(Types::Error("Empty response from API".to_string())))
     }

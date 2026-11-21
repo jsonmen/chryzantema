@@ -2,6 +2,7 @@ use chryzantema_proto::Event;
 use chryzantema_traits::PetalCli;
 use chryzantema_types::Types;
 use clap::{Arg, Command};
+use serde_json::json;
 
 #[derive(Default)]
 pub struct LlamaCppCli;
@@ -35,7 +36,7 @@ impl PetalCli for LlamaCppCli {
             return Some(Event {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "load".to_string(),
-                payload: Types::Message(model_name.clone()),
+                payload: Types::Value(serde_json::Value::String(model_name.clone())),
             });
         }
 
@@ -44,7 +45,8 @@ impl PetalCli for LlamaCppCli {
             return Some(Event {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "unload".to_string(),
-                payload: Types::Message(model_name.clone()),
+                // `unload` in the petal now expects `Types::Value(String)`.
+                payload: Types::Value(serde_json::Value::String(model_name.clone())),
             });
         }
 
@@ -53,18 +55,20 @@ impl PetalCli for LlamaCppCli {
             return Some(Event {
                 petal_name: "llama-cpp".to_string(),
                 event_name: "ask".to_string(),
-                payload: Types::ChatMessage {
-                    role: "user".to_string(),
-                    message: prompt.to_string(),
-                },
+                // `ask` expects `Prompt { role, message }` inside `Types::Value`.
+                payload: Types::Value(json!({
+                    "role": "user",
+                    "message": prompt,
+                })),
             });
         }
 
         if matches.subcommand_matches("list").is_some() {
             return Some(Event {
                 petal_name: "llama-cpp".to_string(),
-                event_name: "get_models".to_string(),
-                payload: Types::Message(String::new()),
+                event_name: "get_sessions".to_string(),
+                // No data needed; the petal's handler ignores the payload.
+                payload: Types::Trigger,
             });
         }
 

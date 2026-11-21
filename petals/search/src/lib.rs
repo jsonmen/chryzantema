@@ -64,10 +64,10 @@ fn url_encode(s: &str) -> String {
 #[plugin_fn]
 pub fn search(payload: Types) -> FnResult<Types> {
     let search_payload = match payload {
-        Types::Custom(value) => serde_json::from_value::<SearchPayload>(value.clone())
+        Types::Value(value) => serde_json::from_value::<SearchPayload>(value.clone())
             .map_err(|e| PetalError::payload_de(&value, e)),
         _ => Err(PetalError::incorrect_dt(
-            "Types::Custom".to_string(),
+            "Types::Value".to_string(),
             format!("Types::{:?}", &payload),
         )),
     }?;
@@ -104,7 +104,7 @@ pub fn search(payload: Types) -> FnResult<Types> {
     let json_value = serde_json::to_value(&simplified_results)
         .map_err(|e| PetalError::json_ser(&simplified_results, e))?;
 
-    Ok(Types::Custom(json_value))
+    Ok(Types::Value(json_value))
 }
 
 #[plugin_fn]

@@ -108,6 +108,7 @@ impl LlamaSession {
     /// Handles prompt tokenization, context decoding, and response sampling
     pub fn ask(&mut self, role: String, message: String) -> Result<String, InferenceError> {
         self.with_mut(|fields| {
+            let model_name = fields.model_name;
             let model = fields.active_model;
             let current_context_name = fields.current_context_name.clone();
             let sampler = &mut fields.active_sampler.0;
@@ -116,8 +117,9 @@ impl LlamaSession {
             let ctx_session = fields
                 .contexts
                 .get_mut(&current_context_name)
-                .ok_or_else(|| InferenceError::ContextNotFound(current_context_name.clone()))?;
-
+                .ok_or_else(|| {
+                    InferenceError::context_not_found(&model_name, &current_context_name)
+                })?;
             let ctx = &mut ctx_session.active_context.0;
             let n_past = &mut ctx_session.n_past;
             let context_manager = &mut ctx_session.context_manager;
@@ -133,7 +135,7 @@ impl LlamaSession {
 
             let tokens = model
                 .str_to_token(&prompt, AddBos::Never)
-                .map_err(|e| InferenceError::Tokenization(e.to_string()))?;
+                .map_err(|e| InferenceError::tokenization(e.to_string(), None::<String>))?;
 
             if tokens.is_empty() {
                 return Ok(String::new());
@@ -172,7 +174,9 @@ impl LlamaSession {
 
                         let tokens = model
                             .str_to_token(&tool_response_prompt, AddBos::Never)
-                            .map_err(|e| InferenceError::Tokenization(e.to_string()))?;
+                            .map_err(|e| {
+                                InferenceError::tokenization(e.to_string(), None::<String>)
+                            })?;
 
                         if !tokens.is_empty() {
                             batch.clear();
@@ -222,6 +226,7 @@ impl LlamaSession {
     /// Loads history from ChatMeta struct, populates the KV cache, and enables chat mode
     pub fn load_chat_history(&mut self, messages: Vec<ChatMessage>) -> Result<(), InferenceError> {
         self.with_mut(|fields| {
+            let session_name = fields.model_name;
             let model = fields.active_model;
             let current_context_name = fields.current_context_name.clone();
             let params = fields.params;
@@ -229,7 +234,9 @@ impl LlamaSession {
             let ctx_session = fields
                 .contexts
                 .get_mut(&current_context_name)
-                .ok_or_else(|| InferenceError::ContextNotFound(current_context_name.clone()))?;
+                .ok_or_else(|| {
+                    InferenceError::context_not_found(&session_name, &current_context_name)
+                })?;
 
             let ctx = &mut ctx_session.active_context.0;
             let n_past = &mut ctx_session.n_past;
@@ -243,7 +250,7 @@ impl LlamaSession {
             let full_prompt = context_manager.render_history(false)?;
             let tokens = model
                 .str_to_token(&full_prompt, AddBos::Always)
-                .map_err(|e| InferenceError::Tokenization(e.to_string()))?;
+                .map_err(|e| InferenceError::tokenization(e.to_string(), None::<String>))?;
 
             if tokens.is_empty() {
                 ctx_session.chat_mode = true;
@@ -313,11 +320,12 @@ impl LlamaSession {
     /// Returns the full chat history of the active context session
     pub fn get_current_history(&self) -> Result<Vec<ChatMessage>, InferenceError> {
         self.with(|fields| {
+            let session_name = fields.model_name;
             let ctx_session = fields
                 .contexts
                 .get(&*fields.current_context_name)
                 .ok_or_else(|| {
-                    InferenceError::ContextNotFound(fields.current_context_name.clone())
+                    InferenceError::context_not_found(&session_name, &fields.current_context_name)
                 })?;
             Ok(ctx_session.context_manager.get_history().to_vec())
         })

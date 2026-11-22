@@ -6,7 +6,7 @@ panic = 'unwind'
 
 [workspace]
 members = ["blossoms/chz", "crates/chryzantema", "crates/chryzantema-config",
-    "crates/chryzantema-core", "crates/chryzantema-petal", 
+    "crates/chryzantema-core", "crates/chryzantema-error", "crates/chryzantema-petal", 
     "crates/chryzantema-pm", "crates/chryzantema-proto", "crates/chryzantema-traits",
     "crates/chryzantema-types", "crates/chryzantema-wasm-petal", 
     "petals/*",
@@ -24,7 +24,35 @@ chryzantema-proto = { path = "crates/chryzantema-proto", version = "0.4.0" }
 chryzantema-traits = { path = "crates/chryzantema-traits", version = "0.4.0" }
 chryzantema-types = { path = "crates/chryzantema-types", version = "0.4.0" }
 chryzantema-wasm-petal = { path = "crates/chryzantema-wasm-petal", version = "0.4.0" }
+chryzantema-error = { path = "crates/chryzantema-error", version = "0.4.0" }
 llama-cpp = { path = "petals/llama-cpp", version = "0.4.0" }
+
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154" }
+async-trait = { version = "0.1.92" }
+extism-pdk = { version =  "1.4.1", default-features = false }
+config = { version = "0.15.27", features = ["toml"], default-features = false}
+tracing = { version = "0.1.44" }
+dashmap = { version = "6.2.1" }
+time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
+extism = { version = "1.41.0", default-features = false }
+llama-cpp-2 = { version = "=0.1.140", features = ["cuda"] }
+minijinja = { version = "3.1.0" }
+regex = { version = "1.13.2" }
+thiserror = { version = "2.0.21" }
+reqwest = { version = "0.13.5" }
+html2text = { version = "0.17.4" }
+linkme = { version = "0.3.38" }
+directories = { version = "6.0.0" }
+encoding_rs = { version = "0.8.44" }
+ouroboros = { version = "0.18.5" }
+anyhow = { version = "1.0.104" }
+tracing-subscriber = { version = "0.3.23" }
+clap = { version = "4.6.9" }
+rustyline = { version = "19.0.0" }
+shell-words = { version = "1.1.1" }
+tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "io-util", "net", "macros", "sync", "fs", "parking_lot"]}
+futures-util = { version = "0.3.34" }
 
 [workspace.package]
 version = "0.4.0"

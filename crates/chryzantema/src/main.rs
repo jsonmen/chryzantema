@@ -7,6 +7,7 @@ use chryzantema_types::Types;
 use clap::{Arg, ArgMatches, Command};
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
+use serde_json::json;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::io::{ReadHalf, WriteHalf, split};
@@ -68,16 +69,19 @@ async fn handle_send(
     let payload_raw = sub_m.get_one::<String>("payload").cloned().unwrap();
 
     // REPL Prefix Shortcut: `@user: message` or `@system: message`
+    // `Types::ChatMessage { role, message }` was removed from the enum, so it
+    // now travels as a `Types::Value` object with the same shape.
     let payload = if let Some((role, msg)) = parse_chat_prefix(&payload_raw) {
-        Types::ChatMessage { role, message: msg }
+        Types::Value(json!({ "role": role, "message": msg }))
     }
     // Auto-detect JSON
     else if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&payload_raw) {
-        Types::Custom(json_val)
+        Types::Value(json_val)
     }
-    // Default Plain Message
+    // Default plain message -> `Types::Message(String)` was removed; strings
+    // now travel as `Types::Value(Value::String(_))`.
     else {
-        Types::Message(payload_raw)
+        Types::Value(serde_json::Value::String(payload_raw))
     };
 
     let event = Event {
@@ -91,13 +95,15 @@ async fn handle_send(
     match response_event.payload {
         Types::Trigger => println!("⚡ [Trigger] Received empty trigger from '{petal_name}'"),
         Types::Success => println!("⚡ [Success] Received success from '{petal_name}'"),
-        Types::Message(msg) => println!("Message: {msg}"),
-        Types::ChatMessage { role, message } => println!("💬 [{role}]: {message}"),
-        Types::Custom(value) => {
-            println!("📦 [Custom Payload]:");
+        // `Message` and `ChatMessage` variants are gone. A plain string in
+        // `Value` is printed as text (preserves the old `Message:` UX);
+        // structured values are pretty-printed as before.
+        Types::Value(serde_json::Value::String(s)) => println!("Message: {s}"),
+        Types::Value(value) => {
+            println!("📦 [Value Payload]:");
             println!("{}", serde_json::to_string_pretty(&value)?);
         }
-        Types::ErrorMessage(err) => eprintln!("❌ Error from '{petal_name}': {err}"),
+        Types::Error(err) => eprintln!("❌ Error from '{petal_name}': {err}"),
     }
 
     Ok(())
@@ -208,7 +214,7 @@ async fn main() -> anyhow::Result<()> {
         Some((_, _)) => unreachable!(),
         None => {
             tracing::info!("Chryzantema server running...");
-            let pm = initialize_system().await;
+            let pm = initialize_system().await?;
             let arc_pm = Arc::new(pm);
             Arc::clone(&arc_pm).register_pm_petal().await;
             run_server(socket_path, arc_pm).await?;

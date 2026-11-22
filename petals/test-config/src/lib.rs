@@ -6,7 +6,7 @@ use extism_pdk::*;
 pub fn print(Json(_payload): Json<Types>) -> FnResult<Json<Types>> {
     let smessage = config::get("print")?.unwrap();
     let message: String = serde_json::from_str(&smessage)?;
-    Ok(Json(Types::Message(message)))
+    Ok(Json(Types::Value(serde_json::Value::String(message))))
 }
 
 #[plugin_fn]

@@ -7,9 +7,9 @@ edition.workspace = true
 # Internal workspace dependencies
 chryzantema-types.workspace = true
 chryzantema-proto = {workspace = true, features = ["petal-config", "petal-metadata"]}
+chryzantema-error = {workspace = true, features = ["chryzantema-error", "event-error"]}
 chryzantema-traits.workspace = true
 
 # External third-party dependencies
-anyhow = "1.0.104"
-async-trait = "0.1.91"
-linkme = "0.3.37"
+async-trait.workspace = true
+linkme.workspace = true

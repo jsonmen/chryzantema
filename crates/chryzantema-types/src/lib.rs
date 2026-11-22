@@ -7,8 +7,6 @@ use serde_json::Value;
 pub enum Types {
     Trigger,
     Success,
-    Message(String),
-    ErrorMessage(String),
-    ChatMessage { role: String, message: String },
-    Custom(Value),
+    Error(String),
+    Value(Value),
 }

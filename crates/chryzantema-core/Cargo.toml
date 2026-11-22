@@ -6,10 +6,10 @@ edition.workspace = true
 [dependencies]
 # Internal workspace dependencies (inherited from root Cargo.toml)
 chryzantema-proto = {workspace = true, features = ["communication"]}
+chryzantema-error = {workspace = true, features = ["chryzantema-error"]}
 chryzantema-pm.workspace = true
 
 # External third-party dependencies
-tokio = { version = "1.49.0", features = ["full", "net"] }
-anyhow = "1.0.101"
-serde_json = "1.0.149"
-tracing = "0.1.44"
+tokio.workspace = true
+serde_json.workspace = true
+tracing.workspace = true

@@ -1,8 +1,8 @@
 #![allow(clippy::too_many_arguments)]
 
 use crate::ContextManager;
-use anyhow::Context;
 use async_trait::async_trait;
+use chryzantema_error::{ChryzantemaError, InferenceError};
 use chryzantema_petal::PetalContext;
 use chryzantema_proto::{ChatMessage, LlamaParameters, ResolvedConfig};
 use llama_cpp_2::{
@@ -84,12 +84,14 @@ impl LlamaSession {
         &mut self,
         context_name: String,
         context_manager: ContextManager<'static>,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), InferenceError> {
         self.with_mut(|fields| {
             let new_context = fields
                 .active_model
                 .new_context(fields.backend, fields.context_params.clone())
-                .expect("Unable to create llama_context");
+                .map_err(|e| {
+                    InferenceError::Decoding(format!("Unable to create llama_context: {e}"))
+                })?;
 
             let context_session = LlamaContextSession {
                 context_manager,
@@ -104,8 +106,9 @@ impl LlamaSession {
     }
 
     /// Handles prompt tokenization, context decoding, and response sampling
-    pub fn ask(&mut self, role: String, message: String) -> anyhow::Result<String> {
+    pub fn ask(&mut self, role: String, message: String) -> Result<String, InferenceError> {
         self.with_mut(|fields| {
+            let model_name = fields.model_name;
             let model = fields.active_model;
             let current_context_name = fields.current_context_name.clone();
             let sampler = &mut fields.active_sampler.0;
@@ -114,8 +117,9 @@ impl LlamaSession {
             let ctx_session = fields
                 .contexts
                 .get_mut(&current_context_name)
-                .ok_or_else(|| anyhow::anyhow!("Context not found"))?;
-
+                .ok_or_else(|| {
+                    InferenceError::context_not_found(&model_name, &current_context_name)
+                })?;
             let ctx = &mut ctx_session.active_context.0;
             let n_past = &mut ctx_session.n_past;
             let context_manager = &mut ctx_session.context_manager;
@@ -131,7 +135,7 @@ impl LlamaSession {
 
             let tokens = model
                 .str_to_token(&prompt, AddBos::Never)
-                .context("Prompt Tokenization Error")?;
+                .map_err(|e| InferenceError::tokenization(e.to_string(), None::<String>))?;
 
             if tokens.is_empty() {
                 return Ok(String::new());
@@ -144,10 +148,11 @@ impl LlamaSession {
                 let i_i32 = i as i32;
                 batch
                     .add(token, *n_past + i_i32, &[0], i_i32 == last_index)
-                    .context("Failed to add token to batch")?;
+                    .map_err(|e| InferenceError::BatchAddition(e.to_string()))?;
             }
 
-            ctx.decode(&mut batch).context("Decoding Error")?;
+            ctx.decode(&mut batch)
+                .map_err(|e| InferenceError::Decoding(e.to_string()))?;
             *n_past += batch.n_tokens();
 
             let mut decoder = encoding_rs::UTF_8.new_decoder();
@@ -169,23 +174,26 @@ impl LlamaSession {
 
                         let tokens = model
                             .str_to_token(&tool_response_prompt, AddBos::Never)
-                            .context("Prompt Tokenization Error")?;
+                            .map_err(|e| {
+                                InferenceError::tokenization(e.to_string(), None::<String>)
+                            })?;
 
                         if !tokens.is_empty() {
                             batch.clear();
                             batch
                                 .add(next_token, *n_past, &[0], false)
-                                .context("Failed to add token to batch")?;
+                                .map_err(|e| InferenceError::BatchAddition(e.to_string()))?;
 
                             let last_index = (tokens.len() - 1) as i32;
                             for (i, token) in tokens.into_iter().enumerate() {
                                 let i_i32 = i as i32;
                                 batch
                                     .add(token, *n_past + 1 + i_i32, &[0], i_i32 == last_index)
-                                    .context("Failed to add token to batch")?;
+                                    .map_err(|e| InferenceError::BatchAddition(e.to_string()))?;
                             }
 
-                            ctx.decode(&mut batch).context("Decoding Error")?;
+                            ctx.decode(&mut batch)
+                                .map_err(|e| InferenceError::Decoding(e.to_string()))?;
                             *n_past += batch.n_tokens();
                         }
 
@@ -195,14 +203,17 @@ impl LlamaSession {
                     break;
                 }
 
-                let output_piece = model.token_to_piece(next_token, &mut decoder, true, None)?;
+                let output_piece = model
+                    .token_to_piece(next_token, &mut decoder, true, None)
+                    .map_err(|e| InferenceError::Sampling(e.to_string()))?;
                 response_text.push_str(&output_piece);
 
                 batch.clear();
                 batch
                     .add(next_token, *n_past, &[0], true)
-                    .context("Failed to add token to batch")?;
-                ctx.decode(&mut batch).context("Decoding Error")?;
+                    .map_err(|e| InferenceError::BatchAddition(e.to_string()))?;
+                ctx.decode(&mut batch)
+                    .map_err(|e| InferenceError::Decoding(e.to_string()))?;
                 *n_past += 1;
             }
 
@@ -213,8 +224,9 @@ impl LlamaSession {
     }
 
     /// Loads history from ChatMeta struct, populates the KV cache, and enables chat mode
-    pub fn load_chat_history(&mut self, messages: Vec<ChatMessage>) -> anyhow::Result<()> {
+    pub fn load_chat_history(&mut self, messages: Vec<ChatMessage>) -> Result<(), InferenceError> {
         self.with_mut(|fields| {
+            let session_name = fields.model_name;
             let model = fields.active_model;
             let current_context_name = fields.current_context_name.clone();
             let params = fields.params;
@@ -222,7 +234,9 @@ impl LlamaSession {
             let ctx_session = fields
                 .contexts
                 .get_mut(&current_context_name)
-                .ok_or_else(|| anyhow::anyhow!("Context not found"))?;
+                .ok_or_else(|| {
+                    InferenceError::context_not_found(&session_name, &current_context_name)
+                })?;
 
             let ctx = &mut ctx_session.active_context.0;
             let n_past = &mut ctx_session.n_past;
@@ -236,7 +250,7 @@ impl LlamaSession {
             let full_prompt = context_manager.render_history(false)?;
             let tokens = model
                 .str_to_token(&full_prompt, AddBos::Always)
-                .context("Failed to tokenize loaded chat history")?;
+                .map_err(|e| InferenceError::tokenization(e.to_string(), None::<String>))?;
 
             if tokens.is_empty() {
                 ctx_session.chat_mode = true;
@@ -250,14 +264,15 @@ impl LlamaSession {
             for (i, &token) in tokens.iter().enumerate() {
                 batch
                     .add(token, *n_past + i as i32, &[0], i == last_token_idx)
-                    .context("Failed to add token to batch")?;
+                    .map_err(|e| InferenceError::BatchAddition(e.to_string()))?;
 
                 if batch.n_tokens() as usize == batch_size || i == last_token_idx {
-                    ctx.decode(&mut batch).with_context(|| {
-                        format!(
-                            "Failed to decode history batch into KV cache, n_ctx: {}",
-                            ctx.n_ctx()
-                        )
+                    ctx.decode(&mut batch).map_err(|e| {
+                        InferenceError::Decoding(format!(
+                            "Failed to decode history batch into KV cache, n_ctx: {}: {}",
+                            ctx.n_ctx(),
+                            e
+                        ))
                     })?;
                     *n_past += batch.n_tokens();
                     batch.clear();
@@ -303,12 +318,15 @@ impl LlamaSession {
     }
 
     /// Returns the full chat history of the active context session
-    pub fn get_current_history(&self) -> anyhow::Result<Vec<ChatMessage>> {
+    pub fn get_current_history(&self) -> Result<Vec<ChatMessage>, InferenceError> {
         self.with(|fields| {
+            let session_name = fields.model_name;
             let ctx_session = fields
                 .contexts
                 .get(&*fields.current_context_name)
-                .ok_or_else(|| anyhow::anyhow!("Context not found"))?;
+                .ok_or_else(|| {
+                    InferenceError::context_not_found(&session_name, &fields.current_context_name)
+                })?;
             Ok(ctx_session.context_manager.get_history().to_vec())
         })
     }
@@ -321,36 +339,34 @@ pub struct LlamaCppContext {
 }
 
 impl LlamaCppContext {
-    pub fn load_session(&self, session_name: String) -> anyhow::Result<()> {
-        let sessions = self
-            .active_sessions
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+    pub fn load_session(&self, session_name: String) -> Result<(), InferenceError> {
+        let sessions = self.active_sessions.lock().map_err(|_| {
+            InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
+        })?;
 
         if !sessions.contains_key(&session_name) {
-            anyhow::bail!(
-                "Session '{}' does not exist in active sessions",
-                session_name
-            );
+            return Err(InferenceError::SessionNotFound(session_name));
         }
 
-        let mut model_name = self
-            .current_model_name
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Mutex poisoned"))?;
+        let mut model_name = self.current_model_name.lock().map_err(|_| {
+            InferenceError::MutexPoisoned("current_model_name mutex poisoned".to_string())
+        })?;
 
         if model_name.is_some() {
             *model_name = Some(session_name);
             Ok(())
         } else {
-            anyhow::bail!("No session created")
+            Err(InferenceError::NoActiveModel)
         }
     }
 }
 
 #[async_trait]
 impl PetalContext for LlamaCppContext {
-    async fn apply_config(&mut self, _config: Option<ResolvedConfig>) -> anyhow::Result<()> {
+    async fn apply_config(
+        &mut self,
+        _config: Option<ResolvedConfig>,
+    ) -> Result<(), ChryzantemaError> {
         Ok(())
     }
 }

@@ -1,3 +1,4 @@
+use chryzantema_error::PetalError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::collections::{HashMap, hash_map::Entry};
@@ -38,16 +39,17 @@ impl PetalConfig {
         name: &str,
         description: &str,
         default_value: T,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), PetalError> {
         let config_value = ConfigValue {
             default_value: default_value.into(),
             description: description.to_string(),
         };
 
         match self.config_values.entry(name.to_string()) {
-            Entry::Occupied(_) => Err(anyhow::anyhow!(
-                "Value with that name already exists in config values"
-            )),
+            Entry::Occupied(_) => Err(PetalError::custom(format!(
+                "Config value '{}' already exists",
+                name
+            ))),
             Entry::Vacant(entry) => {
                 entry.insert(config_value);
                 Ok(())

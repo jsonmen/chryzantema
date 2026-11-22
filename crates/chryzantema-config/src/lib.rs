@@ -1,3 +1,4 @@
+use chryzantema_error::ChryzantemaError;
 use chryzantema_proto::{PetalConfig, ResolvedConfig};
 use directories::ProjectDirs;
 use serde::Deserialize;
@@ -45,12 +46,14 @@ pub struct ChryzantemaConfig {
     pub petal: HashMap<String, HashMap<String, serde_json::Value>>,
 }
 impl ChryzantemaConfig {
-    pub fn init_public_server_config(&self) -> anyhow::Result<()> {
+    pub fn init_public_server_config(&self) -> Result<(), ChryzantemaError> {
         PUBLIC_SERVER_CONFIG
             .set(PublicServerConfig {
                 socket_path: self.server.socket_path.clone(),
             })
-            .map_err(|_| anyhow::anyhow!("Public server config was initialized before"))
+            .map_err(|_| {
+                ChryzantemaError::Custom("Public server config was initialized before".to_string())
+            })
     }
 
     /// Resolves a single plugin/petal configuration by consuming its default schema (if present)
@@ -82,36 +85,47 @@ impl ChryzantemaConfig {
     }
 }
 
-fn get_project_dirs() -> anyhow::Result<&'static ProjectDirs> {
+fn get_project_dirs() -> Result<&'static ProjectDirs, ChryzantemaError> {
     PROJECT_DIRS
         .get_or_init(|| ProjectDirs::from("org", "jsonmen", "chryzantema"))
         .as_ref()
         .ok_or_else(|| {
-            anyhow::anyhow!(
+            ChryzantemaError::Custom(
                 "Failed to determine project directories (is the home directory missing?)"
+                    .to_string(),
             )
         })
 }
 
-pub fn get_data_dir() -> anyhow::Result<PathBuf> {
+pub fn get_data_dir() -> Result<PathBuf, ChryzantemaError> {
     let dirs = get_project_dirs()?;
     let data_dir = dirs.data_dir();
 
-    fs::create_dir_all(data_dir)?;
+    fs::create_dir_all(data_dir).map_err(|e| {
+        ChryzantemaError::Custom(format!(
+            "Failed to create data dir {}: {e}",
+            data_dir.display()
+        ))
+    })?;
 
     Ok(data_dir.to_path_buf())
 }
 
-pub fn get_config_dir() -> anyhow::Result<PathBuf> {
+pub fn get_config_dir() -> Result<PathBuf, ChryzantemaError> {
     let dirs = get_project_dirs()?;
     let config_dir = dirs.config_dir();
 
-    fs::create_dir_all(config_dir)?;
+    fs::create_dir_all(config_dir).map_err(|e| {
+        ChryzantemaError::Custom(format!(
+            "Failed to create config dir {}: {e}",
+            config_dir.display()
+        ))
+    })?;
 
     Ok(config_dir.to_path_buf())
 }
 
-pub fn get_runtime_dir() -> anyhow::Result<PathBuf> {
+pub fn get_runtime_dir() -> Result<PathBuf, ChryzantemaError> {
     let dirs = PROJECT_DIRS.get_or_init(|| ProjectDirs::from("org", "jsonmen", "chryzantema"));
 
     let runtime_dir = dirs
@@ -120,34 +134,48 @@ pub fn get_runtime_dir() -> anyhow::Result<PathBuf> {
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| std::env::temp_dir().join("chryzantema"));
 
-    fs::create_dir_all(&runtime_dir)?;
+    fs::create_dir_all(&runtime_dir).map_err(|e| {
+        ChryzantemaError::Custom(format!(
+            "Failed to create runtime dir {}: {e}",
+            runtime_dir.display()
+        ))
+    })?;
 
     Ok(runtime_dir)
 }
 
-pub fn get_cache_dir() -> anyhow::Result<PathBuf> {
+pub fn get_cache_dir() -> Result<PathBuf, ChryzantemaError> {
     let dirs = get_project_dirs()?;
     let cache_dir = dirs.cache_dir();
 
-    fs::create_dir_all(cache_dir)?;
+    fs::create_dir_all(cache_dir).map_err(|e| {
+        ChryzantemaError::Custom(format!(
+            "Failed to create cache dir {}: {e}",
+            cache_dir.display()
+        ))
+    })?;
 
     Ok(cache_dir.to_path_buf())
 }
 
-pub fn get_config_file() -> anyhow::Result<PathBuf> {
+pub fn get_config_file() -> Result<PathBuf, ChryzantemaError> {
     let mut config_file = PathBuf::new();
-    config_file.push(get_config_dir().unwrap());
+    config_file.push(get_config_dir()?);
     config_file.push(CONFIG_FILENAME);
     Ok(config_file)
 }
 
-pub fn get_socket_path() -> anyhow::Result<PathBuf> {
+pub fn get_socket_path() -> Result<PathBuf, ChryzantemaError> {
     let config_file = get_config_file()?;
     let settings = config::Config::builder()
         .add_source::<config::File<config::FileSourceFile, config::FileFormat>>(config_file.into())
         .add_source(config::Environment::with_prefix("CHRYZANTEMA"))
         .build()
-        .unwrap();
-    let config: ChryzantemaConfig = settings.try_deserialize().unwrap();
+        .map_err(|e| {
+            ChryzantemaError::Custom(format!("Failed to build chryzantema config: {e}"))
+        })?;
+    let config: ChryzantemaConfig = settings.try_deserialize().map_err(|e| {
+        ChryzantemaError::Custom(format!("Failed to deserialize chryzantema config: {e}"))
+    })?;
     Ok(config.server.socket_path)
 }

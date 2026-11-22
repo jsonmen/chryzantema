@@ -12,14 +12,14 @@ chryzantema-proto = {workspace = true, features = ["communication"]}
 chryzantema-types.workspace = true
 
 # Third-party crates
-clap = "4.6.1"
-tokio = { version = "1.52.3", features = ["full"] }
-anyhow = "1.0.103"
-rustyline = "18.0.1"
-shell-words = "1.1.1"
-serde_json = "1.0.150"
-tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
+clap.workspace = true
+tokio.workspace = true
+anyhow.workspace = true 
+tracing.workspace = true
+rustyline.workspace = true
+serde_json.workspace = true
+shell-words.workspace = true
+tracing-subscriber.workspace = true
 
 # Sub-workspace / Petals crate
 llama-cpp.workspace = true

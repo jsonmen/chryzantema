@@ -2,10 +2,11 @@ use crate::host_functions::{
     download_hf_model_cb, http_request_cb, read_cache_file_cb, write_cache_file_cb,
 };
 use async_trait::async_trait;
+use chryzantema_error::ChryzantemaError;
 use chryzantema_proto::{PetalConfig, PetalMetadata, ResolvedConfig};
 use chryzantema_traits::DynamicPetal;
 use chryzantema_types::Types;
-use extism::{Function, Manifest, Plugin, UserData, Val, ValType, Wasm};
+use extism::{Function, Manifest, Plugin, UserData, ValType, Wasm};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,101 +18,74 @@ pub struct WasmPetal {
 }
 
 impl WasmPetal {
-    // Helper function to build the fully-featured plugin with extra configurations
     fn host_functions() -> Vec<Function> {
-        let mut functions = Vec::with_capacity(5);
+        let mut functions = Vec::with_capacity(4);
 
-        let download_hf_model = Function::new(
+        functions.push(Function::new(
             "download_hf_model",
             vec![ValType::I64, ValType::I64],
             vec![ValType::I64],
             UserData::new(()),
             download_hf_model_cb,
-        );
-        functions.push(download_hf_model);
+        ));
 
-        let read_cache_file = Function::new(
+        functions.push(Function::new(
             "read_cache_file",
             vec![ValType::I64],
             vec![ValType::I64],
             UserData::new(()),
             read_cache_file_cb,
-        );
-        functions.push(read_cache_file);
+        ));
 
-        let write_cache_file = Function::new(
+        functions.push(Function::new(
             "write_cache_file",
             vec![ValType::I64, ValType::I64],
             vec![],
             UserData::new(()),
             write_cache_file_cb,
-        );
-        functions.push(write_cache_file);
+        ));
 
-        let http_request = Function::new(
+        functions.push(Function::new(
             "http_request",
             vec![ValType::I64],
             vec![ValType::I64],
             UserData::new(()),
             http_request_cb,
-        );
-        functions.push(http_request);
-
-        let host_http_get = Function::new(
-            "host_http_get",
-            vec![],
-            vec![ValType::I64],
-            UserData::new(()),
-            |current_plugin, _inputs, outputs, _user_data| {
-                let handle = tokio::runtime::Handle::current();
-                let fetch_result = handle.block_on(async {
-                    let res = reqwest::get("https://zenquotes.io/api/random").await?;
-                    res.text().await
-                });
-                match fetch_result {
-                    Ok(text) => {
-                        let memory_handle = current_plugin.memory_new(text)?;
-                        outputs[0] = Val::I64(memory_handle.offset() as i64);
-                    }
-                    Err(e) => {
-                        anyhow::bail!("Host network fetch failed: {}", e);
-                    }
-                }
-                Ok(())
-            },
-        );
-        functions.push(host_http_get);
+        ));
 
         functions
     }
+
     fn build_fully_initialized_plugin<P: AsRef<Path>>(
         wasm_path: P,
         name: &str,
         extra_config: BTreeMap<String, String>,
-    ) -> anyhow::Result<Plugin> {
+    ) -> Result<Plugin, ChryzantemaError> {
         let mut manifest = Manifest::new([Wasm::file(wasm_path)]);
         manifest.config.insert("name".to_string(), name.to_string());
 
-        // Merge user-provided or resolved configurations
         for (k, v) in extra_config {
             manifest.config.insert(k, v);
         }
-        let host_funcs = Self::host_functions();
 
+        let host_funcs = Self::host_functions();
         Plugin::new(manifest, host_funcs, false)
+            .map_err(|e| ChryzantemaError::wasm_petal_creation(name, e))
     }
 
-    pub fn new<P: AsRef<Path>>(name: &str, wasm_path: P) -> anyhow::Result<Self> {
-        // Minimal initialization to preserve resources initially
-        let mut manifest = Manifest::new([Wasm::file(&wasm_path)]);
+    // Changed from anyhow::Result to ChryzantemaError for consistency
+    pub fn new<P: AsRef<Path>>(name: &str, wasm_path: P) -> Result<Self, ChryzantemaError> {
+        let path = wasm_path.as_ref();
+        let mut manifest = Manifest::new([Wasm::file(path)]);
         manifest.config.insert("name".to_string(), name.to_string());
 
         let host_funcs = Self::host_functions();
-        let plugin = Plugin::new(manifest, host_funcs, false)?;
+        let plugin = Plugin::new(manifest, host_funcs, false)
+            .map_err(|e| ChryzantemaError::wasm_petal_creation(name, e))?;
 
         Ok(Self {
             name: name.to_string(),
-            wasm_path: wasm_path.as_ref().to_path_buf(),
+            wasm_path: path.to_path_buf(),
             petal: Arc::new(Mutex::new(plugin)),
         })
     }
@@ -123,52 +97,109 @@ impl DynamicPetal for WasmPetal {
         &self.name
     }
 
-    async fn dispatch_event(&self, event_name: &str, payload: Types) -> anyhow::Result<Types> {
-        let json_payload = serde_json::to_vec(&payload)?;
+    async fn dispatch_event(
+        &self,
+        event_name: &str,
+        payload: Types,
+    ) -> Result<Types, ChryzantemaError> {
+        let json_payload = serde_json::to_vec(&payload)
+            .map_err(|e| ChryzantemaError::serialization(&payload, &self.name, event_name, e))?;
+
         let plugin_clone = Arc::clone(&self.petal);
         let event_string = event_name.to_string();
+        let petal_name = self.name.clone();
 
+        // The ?? operator cleanly handles both the JoinError and the inner closure Result
         let output_bytes = tokio::task::spawn_blocking(move || {
-            let mut plugin = plugin_clone.lock().unwrap();
-            plugin.call::<&[u8], Vec<u8>>(&event_string, &json_payload)
-        })
-        .await??;
+            let mut plugin = plugin_clone
+                .lock()
+                .map_err(|_| ChryzantemaError::mutex_poisoned(&petal_name))?;
 
-        let result: Types = serde_json::from_slice(&output_bytes)?;
-        Ok(result)
-    }
-
-    async fn metadata(&self) -> PetalMetadata {
-        let plugin_clone = Arc::clone(&self.petal);
-        let metadata_bytes = tokio::task::spawn_blocking(move || {
-            let mut plugin = plugin_clone.lock().unwrap();
-            plugin.call::<&[u8], Vec<u8>>("metadata", &[])
+            plugin
+                .call::<&[u8], Vec<u8>>(&event_string, &json_payload)
+                .map_err(|e| ChryzantemaError::extism_execution(&petal_name, &event_string, e))
         })
         .await
-        .unwrap()
-        .unwrap();
+        .map_err(|e| ChryzantemaError::TaskJoinFailed {
+            petal_name: self.name.clone(),
+            event_name: event_name.to_string(),
+            source: e,
+        })??;
 
-        serde_json::from_slice(&metadata_bytes).expect("Failed to parse metadata")
+        serde_json::from_slice(&output_bytes).map_err(|e| {
+            ChryzantemaError::deserialization(
+                &String::from_utf8_lossy(&output_bytes),
+                &self.name.clone(),
+                event_name,
+                e,
+            )
+        })
     }
 
-    async fn config(&self) -> Option<PetalConfig> {
+    async fn metadata(&self) -> Result<PetalMetadata, ChryzantemaError> {
         let plugin_clone = Arc::clone(&self.petal);
+        let petal_name = self.name.clone();
+
+        let metadata_bytes = tokio::task::spawn_blocking(move || {
+            let mut plugin = plugin_clone
+                .lock()
+                .map_err(|_| ChryzantemaError::mutex_poisoned(&petal_name))?;
+
+            plugin
+                .call::<&[u8], Vec<u8>>("metadata", &[])
+                .map_err(|e| ChryzantemaError::extism_execution(&petal_name, "metadata", e))
+        })
+        .await
+        .map_err(|e| ChryzantemaError::TaskJoinFailed {
+            petal_name: self.name.clone(),
+            event_name: "metadata".to_string(),
+            source: e,
+        })??;
+
+        serde_json::from_slice(&metadata_bytes).map_err(|e| {
+            ChryzantemaError::deserialization(
+                &String::from_utf8_lossy(&metadata_bytes),
+                &self.name,
+                "metadata",
+                e,
+            )
+        })
+    }
+
+    async fn config(&self) -> Result<Option<PetalConfig>, ChryzantemaError> {
+        let plugin_clone = Arc::clone(&self.petal);
+        let petal_name = self.name.clone();
 
         let bytes = tokio::task::spawn_blocking(move || {
-            plugin_clone
+            let mut plugin = plugin_clone
                 .lock()
-                .unwrap()
+                .map_err(|_| ChryzantemaError::mutex_poisoned(&petal_name))?;
+
+            plugin
                 .call::<&[u8], Vec<u8>>("config", &[])
-                .ok()
+                .map_err(|e| ChryzantemaError::extism_execution(&petal_name, "metadata", e))
         })
         .await
-        .ok()
-        .flatten()?;
+        .map_err(|e| ChryzantemaError::TaskJoinFailed {
+            petal_name: self.name.clone(),
+            event_name: "config".to_string(),
+            source: e,
+        })??;
 
-        serde_json::from_slice(&bytes).ok()
+        serde_json::from_slice(&bytes).map(Some).map_err(|e| {
+            ChryzantemaError::deserialization(
+                &String::from_utf8_lossy(&bytes),
+                &self.name,
+                "config",
+                e,
+            )
+        })
     }
 
-    async fn apply_config(&mut self, config: Option<ResolvedConfig>) -> anyhow::Result<()> {
+    async fn apply_config(
+        &mut self,
+        config: Option<ResolvedConfig>,
+    ) -> Result<(), ChryzantemaError> {
         let wasm_config = match config {
             Some(conf) => conf.to_wasm_config(),
             None => BTreeMap::new(),
@@ -177,14 +208,21 @@ impl DynamicPetal for WasmPetal {
         let wasm_path = self.wasm_path.clone();
         let name = self.name.clone();
 
-        // Fully initialize the plugin with host functions and the merged configuration
         let new_plugin = tokio::task::spawn_blocking(move || {
             Self::build_fully_initialized_plugin(wasm_path, &name, wasm_config)
         })
-        .await??;
+        .await
+        .map_err(|e| ChryzantemaError::TaskJoinFailed {
+            petal_name: self.name.clone(),
+            event_name: "apply_config".to_string(),
+            source: e,
+        })??;
 
-        // Swap the lightweight instance with the fully-loaded one
-        let mut plugin_lock = self.petal.lock().unwrap();
+        let mut plugin_lock = self
+            .petal
+            .lock()
+            .map_err(|_| ChryzantemaError::mutex_poisoned(&self.name))?;
+
         *plugin_lock = new_plugin;
 
         Ok(())

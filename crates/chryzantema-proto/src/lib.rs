@@ -16,6 +16,9 @@ mod petal_metadata;
 #[cfg(feature = "petal-config")]
 mod petal_config;
 
+#[cfg(feature = "prompt")]
+mod prompt;
+
 #[cfg(feature = "chat-metadata")]
 pub use chat_metadata::{ChatEntry, ChatListItem, ChatMetadata};
 
@@ -39,3 +42,6 @@ pub use petal_config::{ConfigValue, PetalConfig, ResolvedConfig};
 
 #[cfg(feature = "petal-metadata")]
 pub use petal_metadata::{EventDescription, PetalMetadata, PropertyDescription};
+
+#[cfg(feature = "prompt")]
+pub use prompt::Prompt;

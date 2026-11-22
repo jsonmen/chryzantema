@@ -1,11 +1,9 @@
-pub mod cli;
 pub mod context_manager;
 pub mod events;
 pub mod metadata;
 pub mod session;
 pub mod utils;
 
-use cli::LlamaCppCli;
 use context_manager::ContextManager;
 use events::register_events;
 use session::LlamaCppContext;
@@ -37,5 +35,4 @@ pub fn bootstrap_llama_cpp() -> Petal<LlamaCppContext> {
 static LLAMA_CPP_ENTRY: PetalEntry = PetalEntry {
     name: "llama-cpp",
     create_petal: || Box::new(bootstrap_llama_cpp()),
-    create_cli: || Box::new(LlamaCppCli),
 };

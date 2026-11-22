@@ -11,11 +11,11 @@ event-error = ["petal-error", "inference-error"]
 communication-error = []
 
 [dependencies]
-tokio = { version = "1.54.1", features = ["rt"], optional = true }
-llama-cpp-2 = { version = "=0.1.140", optional = true}
-minijinja = { version = "3.1.0", optional = true }
-regex = { version = "1.13.1", optional = true }
-reqwest = { version = "0.13.5", optional = true }
-serde_json = { version = "1.0.154" }
-thiserror = "2.0.21"
-extism = "1.30.0"
+tokio = { workspace = true, optional = true }
+llama-cpp-2 = { workspace = true, optional = true}
+minijinja = { workspace = true, optional = true }
+regex = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+serde_json = { workspace = true }
+thiserror.workspace = true
+extism.workspace = true

@@ -28,7 +28,7 @@ pub(crate) fn download_hf_model_cb(
     let cache_dir = get_cache_dir().map_err(|e| PetalError::HostFunction {
         operation: HostOperation::Custom {
             name: "get_cache_dir".to_string(),
-            source: Some(e.into_boxed_dyn_error()),
+            source: Some(Box::new(e)),
         },
         message: "Failed to resolve cache directory".to_string(),
     })?;
@@ -167,7 +167,7 @@ pub(crate) fn write_cache_file_cb(
     let cache_dir = get_cache_dir().map_err(|e| PetalError::HostFunction {
         operation: HostOperation::Custom {
             name: "get_cache_dir".to_string(),
-            source: Some(e.into_boxed_dyn_error()),
+            source: Some(Box::new(e)),
         },
         message: "Failed to retrieve cache directory".to_string(),
     })?;
@@ -224,7 +224,7 @@ pub(crate) fn read_cache_file_cb(
     let cache_dir = get_cache_dir().map_err(|e| PetalError::HostFunction {
         operation: HostOperation::Custom {
             name: "get_cache_dir".to_string(),
-            source: Some(e.into_boxed_dyn_error()),
+            source: Some(Box::new(e)),
         },
         message: "Failed to retrieve cache directory".to_string(),
     })?;

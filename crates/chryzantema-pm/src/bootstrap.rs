@@ -1,4 +1,4 @@
-use crate::{PetalCliManager, PetalManager, fetch_wasm_petals};
+use crate::{PetalManager, fetch_wasm_petals};
 use chryzantema_error::ChryzantemaError;
 use chryzantema_petal::PETAL_REGISTRY;
 use chryzantema_traits::DynamicPetal;
@@ -20,7 +20,7 @@ pub async fn initialize_system() -> Result<PetalManager, ChryzantemaError> {
         pm.register_petal(petal).await?;
     }
 
-    let wasm_petals = fetch_wasm_petals(&pm.config.server.wasm_plugins_path).unwrap();
+    let wasm_petals = fetch_wasm_petals(&pm.config.server.wasm_plugins_path)?;
     for (name, path) in wasm_petals {
         let mut petal = WasmPetal::new(&name, path)?;
         let default_config = petal.config().await?;
@@ -32,19 +32,4 @@ pub async fn initialize_system() -> Result<PetalManager, ChryzantemaError> {
         pm.register_petal(trait_object).await?;
     }
     Ok(pm)
-}
-
-/// Initializes the CLI interface.
-/// Automatically discovers and registers all terminal command definitions.
-pub fn initialize_cli() -> PetalCliManager {
-    let mut cli = PetalCliManager::default();
-
-    for entry in PETAL_REGISTRY {
-        let cli_handler = (entry.create_cli)();
-
-        // Register via your boxed CLI interface method
-        cli.register_petal(entry.name, cli_handler);
-    }
-
-    cli
 }

@@ -11,6 +11,5 @@ chryzantema-error = {workspace = true, features = ["chryzantema-error", "event-e
 chryzantema-traits.workspace = true
 
 # External third-party dependencies
-anyhow = "1.0.104"
-async-trait = "0.1.91"
-linkme = "0.3.37"
+async-trait.workspace = true
+linkme.workspace = true

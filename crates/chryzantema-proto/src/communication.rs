@@ -1,5 +1,5 @@
 use crate::Event;
-use chryzantema_error::{ChryzantemaError, CommunicationError};
+use chryzantema_error::CommunicationError;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tracing::instrument;
 /// Serializes and sends an event over an asynchronous stream.

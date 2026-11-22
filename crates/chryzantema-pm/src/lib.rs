@@ -1,16 +1,14 @@
 mod bootstrap;
 mod utils;
-pub use bootstrap::{initialize_cli, initialize_system};
+pub use bootstrap::initialize_system;
 use chryzantema_config::{CONFIG_FILENAME, ChryzantemaConfig, get_config_dir};
 use chryzantema_error::{ChryzantemaError, PetalError};
 use chryzantema_proto::Event;
 use chryzantema_proto::PetalMetadata;
-use chryzantema_traits::{DynamicPetal, PetalCli};
+use chryzantema_traits::DynamicPetal;
 use chryzantema_types::Types;
 use chryzantema_wasm_petal::WasmPetal;
-use clap::Command;
 use dashmap::DashMap;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
@@ -380,41 +378,5 @@ impl PetalManager {
                 source: PetalError::Custom(format!("Unknown PetalManager event: {}", event_name)),
             }),
         }
-    }
-}
-
-/// Manages CLI command definitions for registered petals.
-#[derive(Default)]
-pub struct PetalCliManager {
-    handlers: HashMap<String, Box<dyn PetalCli>>,
-}
-
-impl PetalCliManager {
-    /// Maps a petal name to its pre-boxed CLI implementation.
-    pub fn register_petal(&mut self, petal_name: &str, handler: Box<dyn PetalCli>) {
-        self.handlers.insert(petal_name.to_string(), handler);
-    }
-
-    /// Dynamically binds every discovered plugin's custom subcommands to the primary application interface.
-    pub fn add_subcommands(&self, main_command: Command) -> Command {
-        let mut cmd = main_command
-            .subcommand(clap::Command::new("serve").about("Start the chryzantema core"));
-
-        for handler in self.handlers.values() {
-            cmd = cmd.subcommand(handler.build_command());
-        }
-        cmd
-    }
-
-    /// Matches the incoming CLI terminal parameters to the targeted plugin, returning an execution event payload.
-    pub fn get_petal_event(&self, name: &str, matches: &clap::ArgMatches) -> anyhow::Result<Event> {
-        let petal = self
-            .handlers
-            .get(name)
-            .ok_or_else(|| anyhow::anyhow!("Petal '{}' not found", name))?;
-
-        petal
-            .handle_matches(matches)
-            .ok_or_else(|| anyhow::anyhow!("Invalid arguments for petal '{}'", name))
     }
 }

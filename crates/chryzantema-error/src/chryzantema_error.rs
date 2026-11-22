@@ -93,6 +93,9 @@ pub enum ChryzantemaError {
 
     #[error("Mutex for petal '{petal_name}' was poisoned")]
     MutexPoisoned { petal_name: String },
+
+    #[error("{0}")]
+    Custom(String),
 }
 
 impl ChryzantemaError {

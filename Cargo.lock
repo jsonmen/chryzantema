@@ -484,6 +484,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chryzantema-sem"
+version = "0.4.0"
+dependencies = [
+ "chryzantema-error",
+ "chryzantema-types",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "chryzantema-traits"
 version = "0.4.0"
 dependencies = [

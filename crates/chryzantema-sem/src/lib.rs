@@ -1,12 +1,22 @@
-mod special_event;
-mod special_event_manager;
-mod special_functions;
+mod event;
+mod manager;
+mod ops;
 mod stream_manager;
 
-pub use special_event::{ApprovalEvent, SpecialEvent, StreamEvent};
-pub use special_event_manager::SpecialEventManager;
-pub use special_functions::{request_approval, stream_init};
+pub use event::{ApprovalEvent, SpecialEvent, SpecialEventKind, StreamEvent};
+pub use manager::SpecialEventManager;
+pub use ops::{request_approval, stream_init};
 pub use stream_manager::{StreamAction, StreamBatch, StreamManager};
+
+pub enum SpecialEventPayload {
+    ApprovalEvent {
+        message: String,
+    },
+    Stream {
+        action: StreamAction,
+        payload: chryzantema_types::Types,
+    },
+}
 
 tokio::task_local! {
     pub static SPECIAL_EVENT_MANAGER: SpecialEventManager;

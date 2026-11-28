@@ -54,6 +54,7 @@ impl StreamBatch {
 
 #[derive(Serialize, Deserialize)]
 pub enum StreamAction {
-    StreamStart,
-    StreamEnd,
+    Start,
+    Continue,
+    End,
 }

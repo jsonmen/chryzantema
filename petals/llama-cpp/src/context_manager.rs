@@ -57,6 +57,7 @@ impl<'a> ContextManager<'a> {
 
     pub async fn init_tools(&mut self) -> Result<(), InferenceError> {
         let event = Event {
+            id: 0,
             petal_name: "chryzantema-pm".to_string(),
             event_name: "list_tools_full".to_string(),
             // The `list_tools_full` handler does not read the payload,
@@ -235,6 +236,7 @@ impl<'a> ContextManager<'a> {
         })?;
 
         let event = Event {
+            id: 0,
             petal_name: petal_name.to_string(),
             event_name: event_name.to_string(),
             payload: chryzantema_types::Types::Value(serde_json::Value::Object(parameters)),

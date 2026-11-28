@@ -8,6 +8,7 @@ edition.workspace = true
 chryzantema-proto = {workspace = true, features = ["communication"]}
 chryzantema-error = {workspace = true, features = ["chryzantema-error"]}
 chryzantema-pm.workspace = true
+chryzantema-sem.workspace = true
 
 # External third-party dependencies
 tokio.workspace = true

@@ -88,6 +88,7 @@ async fn handle_send(
         id: 0,
         petal_name: petal_name.clone(),
         event_name,
+        is_special: false,
         payload,
     };
 

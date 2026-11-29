@@ -59,7 +59,7 @@
             "-isystem ${pkgs.stdenv.cc.libc.dev}/include"
           ];
           RUSTFLAGS = "-L ${cuda_cudart}/lib -L ${cuda_cudart_static}/lib -L ${libcublas}/lib -L ${libcublas_static}/lib -L ${cuda_cudart_stubs}/lib/stubs";
-          RUST_MIN_STACK = "33554432";
+          RUST_MIN_STACK = "2147483648";
 
           CMAKE_BUILD_PARALLEL_LEVEL = "1";
           MAX_JOBS = "1";
@@ -192,9 +192,10 @@
           );
         };
 
-        devShells.default = pkgs.mkShell.override { stdenv = pkgs.clangStdenv; } (
+        devShells.default = pkgs.mkShell.override { stdenv = rustStdenv; } (
           {
             nativeBuildInputs = [
+              rustStdenv.cc
               pkgs.pkg-config
               pkgs.cmake
               rustToolchain
@@ -207,6 +208,10 @@
               cuda_cudart
               libcublas
             ];
+
+            CC = "gcc";
+            CXX = "g++";
+            CUDAHOSTCXX = "${rustStdenv.cc}/bin/g++";
 
             LD_LIBRARY_PATH = "${cuda_cudart}/lib:${libcublas}/lib:/run/opengl-driver/lib:/usr/lib64:/usr/lib";
           }

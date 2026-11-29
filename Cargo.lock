@@ -422,6 +422,8 @@ dependencies = [
  "chryzantema-pm",
  "chryzantema-proto",
  "chryzantema-sem",
+ "chryzantema-types",
+ "dashmap",
  "serde_json",
  "tokio",
  "tracing",

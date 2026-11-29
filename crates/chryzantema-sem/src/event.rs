@@ -1,4 +1,5 @@
 use crate::StreamBatch;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
 #[derive(Debug)]
@@ -7,10 +8,36 @@ pub struct SpecialEvent {
     pub kind: SpecialEventKind,
 }
 
+#[derive(Serialize, Deserialize, Debug)]
+pub enum StreamAction {
+    Start,
+    Continue,
+    End,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub enum ApprovalAction {
+    Ask,
+    Yes,
+    No,
+}
+
 #[derive(Debug)]
 pub enum SpecialEventKind {
-    Approval(ApprovalEvent),
+    Approval(ApprovalAction, Option<ApprovalEvent>),
     Stream(StreamEvent),
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub enum SpecialEventPayload {
+    ApprovalEvent {
+        action: ApprovalAction,
+        message: Option<String>,
+    },
+    Stream {
+        action: StreamAction,
+        payload: Option<chryzantema_types::Types>,
+    },
 }
 
 #[derive(Debug)]
@@ -38,7 +65,7 @@ impl ApprovalEvent {
     }
 
     pub fn into_kind(self) -> SpecialEventKind {
-        SpecialEventKind::Approval(self)
+        SpecialEventKind::Approval(ApprovalAction::Ask, Some(self))
     }
 }
 

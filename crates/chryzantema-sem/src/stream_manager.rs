@@ -42,19 +42,13 @@ impl StreamManager {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct StreamBatch {
     batch: Vec<Types>,
 }
+
 impl StreamBatch {
     pub fn new(batch: Vec<Types>) -> Self {
         Self { batch }
     }
-}
-
-#[derive(Serialize, Deserialize)]
-pub enum StreamAction {
-    Start,
-    Continue,
-    End,
 }

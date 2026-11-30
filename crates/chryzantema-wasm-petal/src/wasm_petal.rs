@@ -2,6 +2,7 @@ use crate::host_functions::{
     download_hf_model_cb, http_request_cb, read_cache_file_cb, write_cache_file_cb,
 };
 use async_trait::async_trait;
+use chryzantema_config::{DEFAULT_MAX_CONCURRENT_PLUGINS, public_server_config};
 use chryzantema_error::ChryzantemaError;
 use chryzantema_proto::{PetalConfig, PetalMetadata, ResolvedConfig};
 use chryzantema_traits::DynamicPetal;
@@ -11,8 +12,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
-
-pub const DEFAULT_MAX_CONCURRENT_PLUGINS: usize = 16;
 
 pub struct WasmPetal {
     name: String,
@@ -80,7 +79,11 @@ impl WasmPetal {
     }
 
     pub fn new<P: AsRef<Path>>(name: &str, wasm_path: P) -> Result<Self, ChryzantemaError> {
-        Self::with_max_concurrency(name, wasm_path, DEFAULT_MAX_CONCURRENT_PLUGINS)
+        let max_concurrent = public_server_config()
+            .map(|cfg| cfg.max_concurrent_plugins)
+            .unwrap_or(DEFAULT_MAX_CONCURRENT_PLUGINS);
+
+        Self::with_max_concurrency(name, wasm_path, max_concurrent)
     }
 
     pub fn with_max_concurrency<P: AsRef<Path>>(

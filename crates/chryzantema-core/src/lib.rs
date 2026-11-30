@@ -46,9 +46,12 @@ pub async fn handle_connection(
     pm: Arc<PetalManager>,
 ) -> Result<(), ChryzantemaError> {
     let (mut reader, mut writer) = stream.into_split();
-    let (event_tx, mut event_rx) = mpsc::channel::<Event>(32);
-    let (event_response_tx, mut event_response_rx) = mpsc::channel::<Event>(32);
-    let (special_event_tx, mut special_event_rx) = mpsc::channel::<SpecialEvent>(32);
+    let (event_tx, mut event_rx) =
+        mpsc::channel::<Event>(pm.config.server.event_channel_capacity.max(1));
+    let (event_response_tx, mut event_response_rx) =
+        mpsc::channel::<Event>(pm.config.server.event_response_channel_capacity.max(1));
+    let (special_event_tx, mut special_event_rx) =
+        mpsc::channel::<SpecialEvent>(pm.config.server.special_event_channel_capacity.max(1));
     let special_event_tx_reader = special_event_tx.clone();
     let pending_approvals: PendingApprovals = Arc::new(DashMap::new());
 

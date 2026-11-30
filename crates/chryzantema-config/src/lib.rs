@@ -8,17 +8,40 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 pub const CONFIG_FILENAME: &'static str = "chryzantema.toml";
-pub static PUBLIC_SERVER_CONFIG: OnceLock<PublicServerConfig> = OnceLock::new();
+static PUBLIC_SERVER_CONFIG: OnceLock<PublicServerConfig> = OnceLock::new();
 static PROJECT_DIRS: OnceLock<Option<ProjectDirs>> = OnceLock::new();
+
+pub const DEFAULT_MAX_CONCURRENT_PLUGINS: usize = 16;
+pub const DEFAULT_STREAM_BUFFER_SIZE: usize = 32;
+pub const DEFAULT_STREAM_CHANNEL_SIZE: usize = 16;
+pub const DEFAULT_EVENT_CHANNEL_CAPACITY: usize = 32;
+pub const DEFAULT_EVENT_RESPONSE_CHANNEL_CAPACITY: usize = 32;
+pub const DEFAULT_SPECIAL_EVENT_CHANNEL_CAPACITY: usize = 32;
 
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct ServerConfig {
     pub socket_path: PathBuf,
     pub wasm_plugins_path: PathBuf,
+    pub max_concurrent_plugins: usize,
+    pub stream_buffer_size: usize,
+    pub stream_channel_size: usize,
+    pub event_channel_capacity: usize,
+    pub event_response_channel_capacity: usize,
+    pub special_event_channel_capacity: usize,
 }
+
+#[derive(Debug, Clone)]
 pub struct PublicServerConfig {
     pub socket_path: PathBuf,
+    pub max_concurrent_plugins: usize,
+    pub stream_buffer_size: usize,
+    pub stream_channel_size: usize,
+}
+
+/// Read-only access to the initialized public server configuration.
+pub fn public_server_config() -> Option<&'static PublicServerConfig> {
+    PUBLIC_SERVER_CONFIG.get()
 }
 
 impl Default for ServerConfig {
@@ -35,6 +58,12 @@ impl Default for ServerConfig {
         Self {
             socket_path,
             wasm_plugins_path,
+            max_concurrent_plugins: DEFAULT_MAX_CONCURRENT_PLUGINS,
+            stream_buffer_size: DEFAULT_STREAM_BUFFER_SIZE,
+            stream_channel_size: DEFAULT_STREAM_CHANNEL_SIZE,
+            event_channel_capacity: DEFAULT_EVENT_CHANNEL_CAPACITY,
+            event_response_channel_capacity: DEFAULT_EVENT_RESPONSE_CHANNEL_CAPACITY,
+            special_event_channel_capacity: DEFAULT_SPECIAL_EVENT_CHANNEL_CAPACITY,
         }
     }
 }
@@ -45,34 +74,33 @@ pub struct ChryzantemaConfig {
     pub server: ServerConfig,
     pub petal: HashMap<String, HashMap<String, serde_json::Value>>,
 }
+
 impl ChryzantemaConfig {
     pub fn init_public_server_config(&self) -> Result<(), ChryzantemaError> {
         PUBLIC_SERVER_CONFIG
             .set(PublicServerConfig {
                 socket_path: self.server.socket_path.clone(),
+                max_concurrent_plugins: self.server.max_concurrent_plugins,
+                stream_buffer_size: self.server.stream_buffer_size,
+                stream_channel_size: self.server.stream_channel_size,
             })
             .map_err(|_| {
                 ChryzantemaError::Custom("Public server config was initialized before".to_string())
             })
     }
 
-    /// Resolves a single plugin/petal configuration by consuming its default schema (if present)
-    /// and merging any user-provided settings from `chryzantema.toml`.
     pub fn resolve_config(
         &self,
         name: &str,
         default_config: Option<PetalConfig>,
     ) -> Option<ResolvedConfig> {
-        // If there is no default config for this plugin, return None
         let default_petal = default_config?;
 
-        // Consume the default config's values directly (no cloning needed)
         let mut resolved_values = HashMap::new();
         for (key, config_val) in default_petal.config_values {
             resolved_values.insert(key, config_val.default_value);
         }
 
-        // Override with user-provided settings if they exist for this petal
         if let Some(user_settings) = self.petal.get(name) {
             for (key, user_val) in user_settings {
                 resolved_values.insert(key.clone(), user_val.clone());

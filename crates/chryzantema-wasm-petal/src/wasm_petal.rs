@@ -175,9 +175,14 @@ impl DynamicPetal for WasmPetal {
                 .lock()
                 .map_err(|_| ChryzantemaError::mutex_poisoned(&petal_name))?;
 
+            if !plugin.function_exists("config") {
+                return Ok(None);
+            }
+
             plugin
                 .call::<&[u8], Vec<u8>>("config", &[])
-                .map_err(|e| ChryzantemaError::extism_execution(&petal_name, "metadata", e))
+                .map(Some)
+                .map_err(|e| ChryzantemaError::extism_execution(&petal_name, "config", e))
         })
         .await
         .map_err(|e| ChryzantemaError::TaskJoinFailed {
@@ -186,14 +191,17 @@ impl DynamicPetal for WasmPetal {
             source: e,
         })??;
 
-        serde_json::from_slice(&bytes).map(Some).map_err(|e| {
-            ChryzantemaError::deserialization(
-                &String::from_utf8_lossy(&bytes),
-                &self.name,
-                "config",
-                e,
-            )
-        })
+        match bytes {
+            Some(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| {
+                ChryzantemaError::deserialization(
+                    &String::from_utf8_lossy(&bytes),
+                    &self.name,
+                    "config",
+                    e,
+                )
+            }),
+            None => Ok(None),
+        }
     }
 
     async fn apply_config(

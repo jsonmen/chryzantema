@@ -9,18 +9,15 @@ use events::register_events;
 use session::LlamaCppContext;
 
 use chryzantema_petal::{PETAL_REGISTRY, Petal, PetalEntry};
+use dashmap::DashMap;
 use linkme::distributed_slice;
 use llama_cpp_2::llama_backend::LlamaBackend;
-
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 pub fn bootstrap_llama_cpp() -> Petal<LlamaCppContext> {
     let context = LlamaCppContext {
         backend: Arc::new(LlamaBackend::init().expect("llama.cpp backend initialization failure")),
-        active_sessions: Arc::new(Mutex::new(HashMap::new())),
+        active_sessions: Arc::new(DashMap::new()),
         current_model_name: Arc::new(Mutex::new(None)),
     };
     let metadata = metadata::metadata();

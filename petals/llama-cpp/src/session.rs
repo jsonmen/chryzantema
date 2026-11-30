@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use chryzantema_error::{ChryzantemaError, InferenceError};
 use chryzantema_petal::PetalContext;
 use chryzantema_proto::{ChatMessage, LlamaParameters, ResolvedConfig};
+use dashmap::DashMap;
 use llama_cpp_2::{
     context::{LlamaContext, params::LlamaContextParams},
     llama_backend::LlamaBackend,
@@ -47,6 +48,11 @@ pub struct LlamaSession {
     #[not_covariant]
     pub contexts: HashMap<String, LlamaContextSession<'this>>,
 }
+
+// SAFE: All borrowed fields in `contexts` borrow from `active_model` within the same
+// `LlamaSession`, and access to `LlamaSession` is serialized by `Mutex`.
+unsafe impl Send for LlamaSession {}
+unsafe impl Sync for LlamaSession {}
 
 impl LlamaSession {
     /// Creates a new self-referencing session safely within the module scope
@@ -332,19 +338,17 @@ impl LlamaSession {
     }
 }
 
+pub type SharedSession = Arc<Mutex<LlamaSession>>;
+
 pub struct LlamaCppContext {
     pub backend: Arc<LlamaBackend>,
-    pub active_sessions: Arc<Mutex<HashMap<String, LlamaSession>>>,
+    pub active_sessions: Arc<DashMap<String, SharedSession>>,
     pub current_model_name: Arc<Mutex<Option<String>>>,
 }
 
 impl LlamaCppContext {
     pub fn load_session(&self, session_name: String) -> Result<(), InferenceError> {
-        let sessions = self.active_sessions.lock().map_err(|_| {
-            InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-        })?;
-
-        if !sessions.contains_key(&session_name) {
+        if !self.active_sessions.contains_key(&session_name) {
             return Err(InferenceError::SessionNotFound(session_name));
         }
 

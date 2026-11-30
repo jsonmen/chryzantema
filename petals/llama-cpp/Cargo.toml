@@ -24,3 +24,4 @@ tokio.workspace = true
 tracing.workspace = true
 regex.workspace = true
 minijinja.workspace = true
+dashmap.workspace = true

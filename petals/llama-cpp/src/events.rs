@@ -1,5 +1,5 @@
 use crate::ContextManager;
-use crate::session::{LlamaCppContext, LlamaSession};
+use crate::session::{LlamaCppContext, LlamaSession, SharedSession};
 use crate::utils;
 use chryzantema_error::InferenceError;
 use chryzantema_petal::Petal;
@@ -7,24 +7,42 @@ use chryzantema_proto::{
     ChatMetadata, LlamaContext as ProtoLlamaContext, ModelMetadata, ModelParameters, Prompt,
 };
 use chryzantema_types::Types;
+use dashmap::DashMap;
+use dashmap::mapref::entry::Entry;
 use llama_cpp_2::model::LlamaModel;
 use serde_json::json;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-/// Helper to lock sessions and get the active session mutably
-fn get_active_session_mut<'a>(
-    sessions: &'a mut std::collections::HashMap<String, LlamaSession>,
+/// Resolves the active session handle without locking the session itself.
+fn get_active_session_handle(
+    sessions: &DashMap<String, SharedSession>,
     current_model_name: &Arc<Mutex<Option<String>>>,
-) -> Result<&'a mut LlamaSession, InferenceError> {
-    let default_key = current_model_name.lock().map_err(|_| {
-        InferenceError::MutexPoisoned("current_model_name mutex poisoned".to_string())
-    })?;
-    let target_model = default_key.as_ref().ok_or(InferenceError::NoActiveModel)?;
+) -> Result<(String, SharedSession), InferenceError> {
+    let target_model = {
+        let default_key = current_model_name.lock().map_err(|_| {
+            InferenceError::MutexPoisoned("current_model_name mutex poisoned".to_string())
+        })?;
+        default_key
+            .as_ref()
+            .ok_or(InferenceError::NoActiveModel)?
+            .clone()
+    };
 
-    sessions
-        .get_mut(target_model)
-        .ok_or_else(|| InferenceError::SessionNotFound(target_model.clone()))
+    let session_arc = sessions
+        .get(&target_model)
+        .map(|entry| Arc::clone(entry.value()))
+        .ok_or_else(|| InferenceError::SessionNotFound(target_model.clone()))?;
+
+    Ok((target_model, session_arc))
+}
+
+fn lock_session<'a>(
+    session: &'a SharedSession,
+) -> Result<MutexGuard<'a, LlamaSession>, InferenceError> {
+    session
+        .lock()
+        .map_err(|_| InferenceError::MutexPoisoned("LlamaSession mutex poisoned".to_string()))
 }
 
 pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
@@ -41,14 +59,15 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 .into());
             };
 
-            let mut sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
             let prompt: Prompt =
                 serde_json::from_value(value).map_err(|e| InferenceError::from(e))?;
 
-            let session = get_active_session_mut(&mut sessions, &default_model_key)?;
-            let result_text = session.ask(prompt.role, prompt.message)?;
+            let (_, session_arc) = get_active_session_handle(&active_sessions, &default_model_key)?;
+            let result_text = {
+                let mut session = lock_session(&session_arc)?;
+                session.ask(prompt.role, prompt.message)?
+            };
+
             Ok(Types::Value(json!({ "response": result_text })))
         })
     });
@@ -68,19 +87,11 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             let meta_payload: ChatMetadata =
                 serde_json::from_value(value).map_err(|e| InferenceError::from(e))?;
 
-            // 1. Extract session template parameters in a short-lived block (drops mutex immediately)
-            let (chat_template, func_regex, param_regex) = {
-                let sessions = active_sessions.lock().map_err(|_| {
-                    InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-                })?;
-                let default_key = default_model_key.lock().map_err(|_| {
-                    InferenceError::MutexPoisoned("current_model_name mutex poisoned".to_string())
-                })?;
-                let target_model = default_key.as_ref().ok_or(InferenceError::NoActiveModel)?;
-                let session = sessions
-                    .get(target_model)
-                    .ok_or_else(|| InferenceError::SessionNotFound(target_model.clone()))?;
+            let (_, session_arc) = get_active_session_handle(&active_sessions, &default_model_key)?;
 
+            // 1. Extract session template parameters in a short-lived block (drops session lock immediately)
+            let (chat_template, func_regex, param_regex) = {
+                let session = lock_session(&session_arc)?;
                 session.with(|f| {
                     (
                         f.params.chat_template.clone(),
@@ -114,26 +125,24 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
             context_manager.init_tools().await?;
 
-            // 4. Re-lock sessions briefly to create context session and load history
-            let mut sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
+            // 4. Lock only this session briefly to create context session and load history
+            {
+                let mut session = lock_session(&session_arc)?;
 
-            let session = get_active_session_mut(&mut sessions, &default_model_key)?;
-
-            let needs_context = session.with(|f| {
-                f.contexts.is_empty() || !f.contexts.contains_key(&*f.current_context_name)
-            });
-
-            if needs_context {
-                let new_ctx_name = LlamaSession::generate_context_name();
-                session.create_context_session(new_ctx_name.clone(), context_manager)?;
-                session.with_mut(|fields| {
-                    *fields.current_context_name = new_ctx_name;
+                let needs_context = session.with(|f| {
+                    f.contexts.is_empty() || !f.contexts.contains_key(&*f.current_context_name)
                 });
-            }
 
-            session.load_chat_history(meta_payload.messages)?;
+                if needs_context {
+                    let new_ctx_name = LlamaSession::generate_context_name();
+                    session.create_context_session(new_ctx_name.clone(), context_manager)?;
+                    session.with_mut(|fields| {
+                        *fields.current_context_name = new_ctx_name;
+                    });
+                }
+
+                session.load_chat_history(meta_payload.messages)?;
+            }
 
             Ok(Types::Success)
         })
@@ -145,12 +154,12 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
-            let mut sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
-
-            let session = get_active_session_mut(&mut sessions, &current_model_name)?;
-            let list = session.list_context_sessions();
+            let (_, session_arc) =
+                get_active_session_handle(&active_sessions, &current_model_name)?;
+            let list = {
+                let session = lock_session(&session_arc)?;
+                session.list_context_sessions()
+            };
 
             Ok(Types::Value(
                 serde_json::to_value(list).map_err(|e| InferenceError::from(e))?,
@@ -164,12 +173,12 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         let current_model_name = ctx.current_model_name.clone();
 
         Box::pin(async move {
-            let mut sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
-
-            let session = get_active_session_mut(&mut sessions, &current_model_name)?;
-            let history = session.get_current_history()?;
+            let (_, session_arc) =
+                get_active_session_handle(&active_sessions, &current_model_name)?;
+            let history = {
+                let session = lock_session(&session_arc)?;
+                session.get_current_history()?
+            };
 
             Ok(Types::Value(
                 serde_json::to_value(history).map_err(|e| InferenceError::from(e))?,
@@ -204,7 +213,6 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 }
             };
 
-            let mut in_session_name = model_meta.model_name.clone();
             let model_params = utils::get_model_params(&params);
             let ctx_params = utils::get_ctx_params(&params);
             let sampler = utils::get_sampler(&params);
@@ -226,23 +234,27 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 backend,
                 ctx_params,
             );
+            let session_arc: SharedSession = Arc::new(Mutex::new(session));
 
-            let mut sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
-
+            let mut in_session_name = model_meta.model_name.clone();
             let mut i = 1;
-            while sessions.contains_key(&in_session_name) {
-                in_session_name = format!("{}--{}", &model_meta.model_name, i);
-                i += 1;
+            loop {
+                match active_sessions.entry(in_session_name.clone()) {
+                    Entry::Occupied(_) => {
+                        in_session_name = format!("{}--{}", &model_meta.model_name, i);
+                        i += 1;
+                    }
+                    Entry::Vacant(vacant) => {
+                        vacant.insert(session_arc);
+                        break;
+                    }
+                }
             }
-
-            sessions.insert(in_session_name.clone(), session);
 
             let mut current_name = current_model_name.lock().map_err(|_| {
                 InferenceError::MutexPoisoned("current_model_name mutex poisoned".to_string())
             })?;
-            *current_name = Some(in_session_name.clone());
+            *current_name = Some(in_session_name);
 
             Ok(Types::Success)
         })
@@ -261,11 +273,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 .into());
             };
 
-            let mut sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
-
-            if sessions.remove(&model_name).is_some() {
+            if active_sessions.remove(&model_name).is_some() {
                 Ok(Types::Success)
             } else {
                 Err(InferenceError::SessionNotFound(model_name).into())
@@ -278,11 +286,10 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
         let active_sessions = ctx.active_sessions.clone();
 
         Box::pin(async move {
-            let sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
-
-            let keys: Vec<String> = sessions.keys().cloned().collect();
+            let keys: Vec<String> = active_sessions
+                .iter()
+                .map(|entry| entry.key().clone())
+                .collect();
 
             Ok(Types::Value(
                 serde_json::to_value(keys).map_err(|e| InferenceError::from(e))?,
@@ -303,11 +310,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 .into());
             };
 
-            let sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
-
-            if !sessions.contains_key(&session_name) {
+            if !active_sessions.contains_key(&session_name) {
                 return Err(InferenceError::SessionNotFound(session_name).into());
             }
 
@@ -315,7 +318,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 InferenceError::MutexPoisoned("current_model_name mutex poisoned".to_string())
             })?;
 
-            *model_name = Some(session_name.clone());
+            *model_name = Some(session_name);
             Ok(Types::Success)
         })
     });
@@ -336,19 +339,12 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             let llama_ctx_meta: ProtoLlamaContext =
                 serde_json::from_value(value).map_err(|e| InferenceError::from(e))?;
 
+            let (_, session_arc) =
+                get_active_session_handle(&active_sessions, &current_model_name)?;
+
             // 1. Extract session parameters inside a brief inner block so the MutexGuard drops
             let (chat_template, func_regex, param_regex) = {
-                let sessions = active_sessions.lock().map_err(|_| {
-                    InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-                })?;
-                let default_key = current_model_name.lock().map_err(|_| {
-                    InferenceError::MutexPoisoned("current_model_name mutex poisoned".to_string())
-                })?;
-                let target_model = default_key.as_ref().ok_or(InferenceError::NoActiveModel)?;
-                let session = sessions
-                    .get(target_model)
-                    .ok_or_else(|| InferenceError::SessionNotFound(target_model.clone()))?;
-
+                let session = lock_session(&session_arc)?;
                 session.with(|f| {
                     (
                         f.params.chat_template.clone(),
@@ -371,14 +367,12 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
             context_manager.init_tools().await?;
 
-            // 3. Re-lock sessions briefly to insert the new context session
-            let mut sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
-            let session = get_active_session_mut(&mut sessions, &current_model_name)?;
-
-            let new_ctx_name = LlamaSession::generate_context_name();
-            session.create_context_session(new_ctx_name.clone(), context_manager)?;
+            // 3. Lock only this session briefly to insert the new context session
+            {
+                let mut session = lock_session(&session_arc)?;
+                let new_ctx_name = LlamaSession::generate_context_name();
+                session.create_context_session(new_ctx_name, context_manager)?;
+            }
 
             Ok(Types::Success)
         })
@@ -400,19 +394,12 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             let llama_ctx_meta: ProtoLlamaContext =
                 serde_json::from_value(value).map_err(|e| InferenceError::from(e))?;
 
+            let (_, session_arc) =
+                get_active_session_handle(&active_sessions, &current_model_name)?;
+
             // 1. Extract session parameters and drop lock immediately
             let (chat_template, func_regex, param_regex) = {
-                let sessions = active_sessions.lock().map_err(|_| {
-                    InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-                })?;
-                let default_key = current_model_name.lock().map_err(|_| {
-                    InferenceError::MutexPoisoned("current_model_name mutex poisoned".to_string())
-                })?;
-                let target_model = default_key.as_ref().ok_or(InferenceError::NoActiveModel)?;
-                let session = sessions
-                    .get(target_model)
-                    .ok_or_else(|| InferenceError::SessionNotFound(target_model.clone()))?;
-
+                let session = lock_session(&session_arc)?;
                 session.with(|f| {
                     (
                         f.params.chat_template.clone(),
@@ -435,18 +422,15 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
             context_manager.init_tools().await?;
 
-            // 3. Re-lock and mutate session state
-            let mut sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
-            let session = get_active_session_mut(&mut sessions, &current_model_name)?;
-
-            let new_ctx_name = LlamaSession::generate_context_name();
-            session.create_context_session(new_ctx_name.clone(), context_manager)?;
-
-            session.with_mut(|fields| {
-                *fields.current_context_name = new_ctx_name.clone();
-            });
+            // 3. Lock only this session and mutate session state
+            {
+                let mut session = lock_session(&session_arc)?;
+                let new_ctx_name = LlamaSession::generate_context_name();
+                session.create_context_session(new_ctx_name.clone(), context_manager)?;
+                session.with_mut(|fields| {
+                    *fields.current_context_name = new_ctx_name;
+                });
+            }
 
             Ok(Types::Success)
         })
@@ -465,37 +449,26 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 .into());
             };
 
-            // Resolve current session name up front so we can build a proper
-            // ContextNotFound { session, context } error if needed.
-            let session_name = {
-                let guard = current_model_name.lock().map_err(|_| {
-                    InferenceError::MutexPoisoned("current_model_name mutex poisoned".to_string())
-                })?;
-                guard.as_ref().ok_or(InferenceError::NoActiveModel)?.clone()
-            };
+            let (session_name, session_arc) =
+                get_active_session_handle(&active_sessions, &current_model_name)?;
 
-            let mut sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
+            {
+                let mut session = lock_session(&session_arc)?;
+                let context_exists =
+                    session.with(|fields| fields.contexts.contains_key(&target_ctx_name));
 
-            let session = sessions
-                .get_mut(&session_name)
-                .ok_or_else(|| InferenceError::SessionNotFound(session_name.clone()))?;
-
-            let context_exists =
-                session.with(|fields| fields.contexts.contains_key(&target_ctx_name));
-
-            if !context_exists {
-                return Err(InferenceError::ContextNotFound {
-                    session: session_name,
-                    context: target_ctx_name,
+                if !context_exists {
+                    return Err(InferenceError::ContextNotFound {
+                        session: session_name,
+                        context: target_ctx_name,
+                    }
+                    .into());
                 }
-                .into());
-            }
 
-            session.with_mut(|fields| {
-                *fields.current_context_name = target_ctx_name;
-            });
+                session.with_mut(|fields| {
+                    *fields.current_context_name = target_ctx_name;
+                });
+            }
 
             Ok(Types::Success)
         })
@@ -514,12 +487,12 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 .into());
             }
 
-            let mut sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
-
-            let session = get_active_session_mut(&mut sessions, &current_model_name)?;
-            session.set_chat_mode(true);
+            let (_, session_arc) =
+                get_active_session_handle(&active_sessions, &current_model_name)?;
+            {
+                let mut session = lock_session(&session_arc)?;
+                session.set_chat_mode(true);
+            }
 
             Ok(Types::Success)
         })
@@ -538,12 +511,12 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 .into());
             }
 
-            let mut sessions = active_sessions.lock().map_err(|_| {
-                InferenceError::MutexPoisoned("active_sessions mutex poisoned".to_string())
-            })?;
-
-            let session = get_active_session_mut(&mut sessions, &current_model_name)?;
-            session.set_chat_mode(false);
+            let (_, session_arc) =
+                get_active_session_handle(&active_sessions, &current_model_name)?;
+            {
+                let mut session = lock_session(&session_arc)?;
+                session.set_chat_mode(false);
+            }
 
             Ok(Types::Success)
         })

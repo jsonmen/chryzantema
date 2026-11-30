@@ -11,6 +11,7 @@ chryzantema-config.workspace = true
 chryzantema-proto.workspace = true
 chryzantema-petal.workspace = true
 chryzantema-wasm-petal.workspace = true
+chryzantema-sem.workspace = true
 chryzantema-error = {workspace = true, features = ["chryzantema-error"]}
 
 # External third-party dependencies

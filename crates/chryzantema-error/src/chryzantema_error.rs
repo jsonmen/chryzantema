@@ -22,7 +22,6 @@ pub enum ChryzantemaError {
     #[error("{0}")]
     Communication(#[from] CommunicationError),
 
-    // NEW: Allows `?` operator to work seamlessly with std::io::Error (e.g., fs::remove_file, UnixListener::bind)
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 
@@ -32,11 +31,9 @@ pub enum ChryzantemaError {
         event_name: String,
     },
 
-    // NEW: Properly handles requests for unregistered petals
     #[error("Requested petal '{petal_name}' is not registered or not found")]
     PetalNotFound { petal_name: String },
 
-    // NEW: Handles cases where the petal worker crashes or drops the oneshot channel
     #[error(
         "Response channel for '{event_name}' on petal '{petal_name}' was closed before a response could be received"
     )]

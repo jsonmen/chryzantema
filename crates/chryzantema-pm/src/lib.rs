@@ -5,6 +5,7 @@ use chryzantema_config::{CONFIG_FILENAME, ChryzantemaConfig, get_config_dir};
 use chryzantema_error::{ChryzantemaError, PetalError};
 use chryzantema_proto::Event;
 use chryzantema_proto::PetalMetadata;
+use chryzantema_sem::{SPECIAL_EVENT_MANAGER, SpecialEventManager};
 use chryzantema_traits::DynamicPetal;
 use chryzantema_types::Types;
 use chryzantema_wasm_petal::WasmPetal;
@@ -20,7 +21,8 @@ const PETAL_NAME: &'static str = "chryzantema-pm";
 pub struct PetalManager {
     pub config: ChryzantemaConfig,
     // Channels used to send events to each petal's background worker
-    pub petal_senders: Arc<DashMap<String, mpsc::Sender<(Event, oneshot::Sender<Types>)>>>,
+    pub petal_senders:
+        Arc<DashMap<String, mpsc::Sender<(Event, oneshot::Sender<Types>, SpecialEventManager)>>>,
     pub petals_metadata: Arc<DashMap<String, PetalMetadata>>,
 }
 
@@ -48,11 +50,12 @@ impl PetalManager {
 
     /// Registers PetalManager as a petal
     pub async fn register_pm_petal(self: Arc<Self>) {
-        let (tx, mut rx) = mpsc::channel::<(Event, oneshot::Sender<Types>)>(32);
+        let (tx, mut rx) =
+            mpsc::channel::<(Event, oneshot::Sender<Types>, SpecialEventManager)>(32);
         let pm_clone = Arc::clone(&self);
 
         tokio::spawn(async move {
-            while let Some((event, res_tx)) = rx.recv().await {
+            while let Some((event, res_tx, _)) = rx.recv().await {
                 let result = match pm_clone
                     .handle_event(&event.event_name, event.payload)
                     .await
@@ -87,25 +90,23 @@ impl PetalManager {
 
         // 2. Spawn background worker
         let worker_petal: Arc<dyn DynamicPetal> = Arc::from(petal);
-        let (tx, mut rx) = mpsc::channel::<(Event, oneshot::Sender<Types>)>(32);
+        let (tx, mut rx) =
+            mpsc::channel::<(Event, oneshot::Sender<Types>, SpecialEventManager)>(32);
 
         tokio::spawn(async move {
-            while let Some((event, res_tx)) = rx.recv().await {
-                let result = match worker_petal
-                    .dispatch_event(&event.event_name, event.payload)
-                    .await
-                {
-                    Ok(response) => response,
-                    Err(e) => Types::Error(e.to_string()),
-                };
-
-                if let Err(_sent_val) = res_tx.send(result) {
-                    tracing::warn!(
-                        petal = %event.petal_name,
-                        event = %event.event_name,
-                        "Receiver dropped before response could be delivered."
-                    );
-                }
+            while let Some((event, res_tx, sem)) = rx.recv().await {
+                let petal = Arc::clone(&worker_petal);
+                tokio::spawn(async move {
+                    let response = SPECIAL_EVENT_MANAGER
+                        .scope(sem, async {
+                            match petal.dispatch_event(&event.event_name, event.payload).await {
+                                Ok(result) => result,
+                                Err(e) => Types::Error(format!("{}", e)),
+                            }
+                        })
+                        .await;
+                    let _ = res_tx.send(response);
+                });
             }
         });
 

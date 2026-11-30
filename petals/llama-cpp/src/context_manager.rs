@@ -2,7 +2,7 @@ use minijinja::{Environment, context};
 use regex::Regex;
 use serde_json::Map;
 
-use chryzantema_config::PUBLIC_SERVER_CONFIG;
+use chryzantema_config::public_server_config;
 use chryzantema_error::InferenceError;
 use chryzantema_proto::{ChatMessage, Event, receive_event, send_event};
 use tokio::net::UnixStream;
@@ -31,7 +31,7 @@ impl<'a> ContextManager<'a> {
         tool_allowlist: Option<Vec<String>>,
         tool_blocklist: Option<Vec<String>>,
     ) -> Result<Self, InferenceError> {
-        let settings = PUBLIC_SERVER_CONFIG.get().ok_or_else(|| {
+        let settings = public_server_config().ok_or_else(|| {
             InferenceError::config("Can't get server config in llama-cpp", None::<String>)
         })?;
 

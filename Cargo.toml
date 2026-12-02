@@ -14,7 +14,7 @@ members = ["blossoms/chz", "crates/chryzantema", "crates/chryzantema-config",
     "crates/chryzantema-core", "crates/chryzantema-error", "crates/chryzantema-sem", "crates/chryzantema-petal", 
     "crates/chryzantema-pm", "crates/chryzantema-proto", "crates/chryzantema-traits",
     "crates/chryzantema-types", "crates/chryzantema-wasm-petal", 
-    "petals/*",
+    "petals/*", "crates/chryzantema-functions",
 ]
 
 resolver = "2"
@@ -31,6 +31,7 @@ chryzantema-types = { path = "crates/chryzantema-types", version = "0.4.0" }
 chryzantema-wasm-petal = { path = "crates/chryzantema-wasm-petal", version = "0.4.0" }
 chryzantema-error = { path = "crates/chryzantema-error", version = "0.4.0" }
 chryzantema-sem = { path = "crates/chryzantema-sem", version = "0.4.0" }
+chryzantema-functions = { path = "crates/chryzantema-functions", version = "0.4.0" }
 llama-cpp = { path = "petals/llama-cpp", version = "0.4.0" }
 
 serde = { version = "1.0.229", features = ["derive"] }
@@ -57,7 +58,7 @@ tracing-subscriber = { version = "0.3.23" }
 clap = { version = "4.6.9" }
 rustyline = { version = "19.0.0" }
 shell-words = { version = "1.1.1" }
-tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "io-util", "net", "macros", "sync", "fs", "parking_lot"]}
+tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "io-util", "net", "macros", "sync", "fs", "parking_lot", "process"]}
 futures-util = { version = "0.3.34" }
 
 [workspace.package]

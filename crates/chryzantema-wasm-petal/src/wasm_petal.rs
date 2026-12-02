@@ -1,10 +1,14 @@
 use crate::host_functions::{
-    download_hf_model_cb, http_request_cb, read_cache_file_cb, write_cache_file_cb,
+    HostContext, delete_cache_file_cb, delete_file_cb, download_file_cb, download_hf_model_cb,
+    execute_bash_cb, http_get_cb, http_send_cb, read_cache_file_cb, read_file_cb,
+    request_approval_cb, stream_flush_cb, stream_init_cb, stream_send_cb, write_cache_file_cb,
+    write_file_cb,
 };
 use async_trait::async_trait;
 use chryzantema_config::{DEFAULT_MAX_CONCURRENT_PLUGINS, public_server_config};
 use chryzantema_error::ChryzantemaError;
 use chryzantema_proto::{PetalConfig, PetalMetadata, ResolvedConfig};
+use chryzantema_sem::SpecialEventManager;
 use chryzantema_traits::DynamicPetal;
 use chryzantema_types::Types;
 use extism::{CompiledPlugin, Function, Manifest, Plugin, PluginBuilder, UserData, ValType, Wasm};
@@ -18,51 +22,137 @@ pub struct WasmPetal {
     wasm_path: PathBuf,
     compiled: Arc<Mutex<CompiledPlugin>>,
     concurrency_limit: Arc<Semaphore>,
+    host_ctx: HostContext,
 }
 
 impl WasmPetal {
-    fn host_functions() -> Vec<Function> {
-        let mut functions = Vec::with_capacity(4);
-
-        functions.push(Function::new(
-            "download_hf_model",
-            vec![ValType::I64, ValType::I64],
-            vec![ValType::I64],
-            UserData::new(()),
-            download_hf_model_cb,
-        ));
-
-        functions.push(Function::new(
-            "read_cache_file",
-            vec![ValType::I64],
-            vec![ValType::I64],
-            UserData::new(()),
-            read_cache_file_cb,
-        ));
-
-        functions.push(Function::new(
-            "write_cache_file",
-            vec![ValType::I64, ValType::I64],
-            vec![],
-            UserData::new(()),
-            write_cache_file_cb,
-        ));
-
-        functions.push(Function::new(
-            "http_request",
-            vec![ValType::I64],
-            vec![ValType::I64],
-            UserData::new(()),
-            http_request_cb,
-        ));
-
-        functions
+    fn host_functions(ctx: UserData<HostContext>) -> Vec<Function> {
+        vec![
+            // Cache file ops
+            Function::new(
+                "read_cache_file",
+                vec![ValType::I64],
+                vec![ValType::I64],
+                ctx.clone(),
+                read_cache_file_cb,
+            ),
+            Function::new(
+                "write_cache_file",
+                vec![ValType::I64, ValType::I64],
+                vec![ValType::I64],
+                ctx.clone(),
+                write_cache_file_cb,
+            ),
+            Function::new(
+                "delete_cache_file",
+                vec![ValType::I64],
+                vec![],
+                ctx.clone(),
+                delete_cache_file_cb,
+            ),
+            // General scoped file ops: (allowed_root, rel_or_subpath[, content])
+            Function::new(
+                "read_file",
+                vec![ValType::I64, ValType::I64],
+                vec![ValType::I64],
+                ctx.clone(),
+                read_file_cb,
+            ),
+            Function::new(
+                "write_file",
+                vec![ValType::I64, ValType::I64, ValType::I64],
+                vec![ValType::I64],
+                ctx.clone(),
+                write_file_cb,
+            ),
+            Function::new(
+                "delete_file",
+                vec![ValType::I64, ValType::I64],
+                vec![],
+                ctx.clone(),
+                delete_file_cb,
+            ),
+            // Downloads
+            Function::new(
+                "download_hf_model",
+                vec![ValType::I64, ValType::I64],
+                vec![ValType::I64],
+                ctx.clone(),
+                download_hf_model_cb,
+            ),
+            // (url, allowed_root, dest_path, overwrite_bool_i32) -> path
+            Function::new(
+                "download_file",
+                vec![ValType::I64, ValType::I64, ValType::I64, ValType::I32],
+                vec![ValType::I64],
+                ctx.clone(),
+                download_file_cb,
+            ),
+            // HTTP
+            Function::new(
+                "http_get",
+                vec![ValType::I64],
+                vec![ValType::I64],
+                ctx.clone(),
+                http_get_cb,
+            ),
+            // (method, url, headers_json_or_empty, body_or_empty) -> json { status, body }
+            Function::new(
+                "http_send",
+                vec![ValType::I64, ValType::I64, ValType::I64, ValType::I64],
+                vec![ValType::I64],
+                ctx.clone(),
+                http_send_cb,
+            ),
+            // Execution: (command, optional_working_dir_or_empty) -> json { exit_code, stdout, stderr }
+            Function::new(
+                "execute_bash",
+                vec![ValType::I64, ValType::I64],
+                vec![ValType::I64],
+                ctx.clone(),
+                execute_bash_cb,
+            ),
+            // Approval: (message) -> approved_bool_i32 (1 = yes, 0 = no)
+            Function::new(
+                "request_approval",
+                vec![ValType::I64],
+                vec![ValType::I32],
+                ctx.clone(),
+                request_approval_cb,
+            ),
+            // Streaming:
+            // stream_init() -> stream_id (u64)
+            Function::new(
+                "stream_init",
+                vec![],
+                vec![ValType::I64],
+                ctx.clone(),
+                stream_init_cb,
+            ),
+            // stream_send(stream_id: u64, json_types_value: String) -> ()
+            Function::new(
+                "stream_send",
+                vec![ValType::I64, ValType::I64],
+                vec![],
+                ctx.clone(),
+                stream_send_cb,
+            ),
+            // stream_flush(stream_id: u64) -> ()
+            Function::new(
+                "stream_flush",
+                vec![ValType::I64],
+                vec![],
+                ctx,
+                stream_flush_cb,
+            ),
+        ]
     }
 
     fn build_compiled_plugin<P: AsRef<Path>>(
         wasm_path: P,
         name: &str,
         extra_config: BTreeMap<String, String>,
+        ctx: UserData<HostContext>,
     ) -> Result<CompiledPlugin, ChryzantemaError> {
         let mut manifest = Manifest::new([Wasm::file(wasm_path)]);
         manifest.config.insert("name".to_string(), name.to_string());
@@ -73,7 +163,7 @@ impl WasmPetal {
 
         PluginBuilder::new(manifest)
             .with_wasi(true)
-            .with_functions(Self::host_functions())
+            .with_functions(Self::host_functions(ctx))
             .compile()
             .map_err(|e| ChryzantemaError::wasm_petal_creation(name, e))
     }
@@ -93,13 +183,20 @@ impl WasmPetal {
     ) -> Result<Self, ChryzantemaError> {
         let permits = max_concurrent_plugins.max(1);
         let path = wasm_path.as_ref();
-        let compiled = Self::build_compiled_plugin(path, name, BTreeMap::new())?;
+        let host_ctx = HostContext::default();
+        let compiled = Self::build_compiled_plugin(
+            path,
+            name,
+            BTreeMap::new(),
+            UserData::new(host_ctx.clone()),
+        )?;
 
         Ok(Self {
             name: name.to_string(),
             wasm_path: path.to_path_buf(),
             compiled: Arc::new(Mutex::new(compiled)),
             concurrency_limit: Arc::new(Semaphore::new(permits)),
+            host_ctx,
         })
     }
 
@@ -114,6 +211,10 @@ impl WasmPetal {
             .await
             .map_err(|_| ChryzantemaError::mutex_poisoned(&self.name))?;
 
+        // Capture the task_local SpecialEventManager while still on the async task.
+        let event_manager = SpecialEventManager::current().ok();
+        let runtime_handle = tokio::runtime::Handle::current();
+
         let compiled = Arc::clone(&self.compiled);
         let petal_name = self.name.clone();
         let op_string = op_name.to_string();
@@ -127,7 +228,15 @@ impl WasmPetal {
                     .map_err(|e| ChryzantemaError::wasm_petal_creation(&petal_name, e))?
             };
 
+            // Attach the event manager & runtime handle for this invocation
+            let host_ctx = HostContext::new(event_manager.clone(), runtime_handle);
+            let _guard = host_ctx.install_for_plugin(&mut plugin);
+
             let result = f(&mut plugin);
+
+            // Flush any remaining streams if the plugin didn't explicitly flush before exiting
+            host_ctx.flush_all_streams();
+
             drop(plugin);
             result
         })
@@ -236,9 +345,10 @@ impl DynamicPetal for WasmPetal {
 
         let wasm_path = self.wasm_path.clone();
         let name = self.name.clone();
+        let ctx_user_data = UserData::new(self.host_ctx.clone());
 
         let new_compiled = tokio::task::spawn_blocking(move || {
-            Self::build_compiled_plugin(wasm_path, &name, wasm_config)
+            Self::build_compiled_plugin(wasm_path, &name, wasm_config, ctx_user_data)
         })
         .await
         .map_err(|e| ChryzantemaError::TaskJoinFailed {

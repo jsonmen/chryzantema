@@ -1,0 +1,12 @@
+[package]
+name = "chryzantema-functions"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chryzantema-config.workspace = true
+chryzantema-error.workspace = true
+futures-util.workspace = true
+chryzantema-sem.workspace = true
+tokio.workspace = true
+reqwest.workspace = true

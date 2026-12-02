@@ -14,7 +14,7 @@ members = ["blossoms/chz", "crates/chryzantema", "crates/chryzantema-config",
     "crates/chryzantema-core", "crates/chryzantema-error", "crates/chryzantema-sem", "crates/chryzantema-petal", 
     "crates/chryzantema-pm", "crates/chryzantema-proto", "crates/chryzantema-traits",
     "crates/chryzantema-types", "crates/chryzantema-wasm-petal", 
-    "petals/*",
+    "petals/*", "crates/chryzantema-mcp-petal",
 ]
 
 resolver = "2"

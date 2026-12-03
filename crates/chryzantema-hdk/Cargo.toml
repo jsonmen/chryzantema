@@ -1,0 +1,6 @@
+[package]
+name = "chryzantema-hdk"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

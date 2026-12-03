@@ -444,6 +444,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "chryzantema-hdk"
+version = "0.4.0"
+
+[[package]]
 name = "chryzantema-petal"
 version = "0.4.0"
 dependencies = [

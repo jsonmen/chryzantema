@@ -5,14 +5,13 @@ edition.workspace = true
 
 [features]
 petal-error = ["dep:reqwest"]
-inference-error = ["dep:llama-cpp-2", "dep:minijinja", "dep:regex", "communication-error"]
+inference-error = ["dep:minijinja", "dep:regex", "communication-error"]
 chryzantema-error = ["petal-error", "inference-error", "dep:tokio"]
 event-error = ["petal-error", "inference-error"]
 communication-error = []
 
 [dependencies]
 tokio = { workspace = true, optional = true }
-llama-cpp-2 = { workspace = true, optional = true}
 minijinja = { workspace = true, optional = true }
 regex = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }

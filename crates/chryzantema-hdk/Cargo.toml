@@ -1,0 +1,20 @@
+[package]
+name = "chryzantema-hdk"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tokio.workspace = true
+moka.workspace = true
+dashmap.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+serde_json.workspace = true
+config.workspace = true
+serde.workspace = true
+
+chryzantema-types.workspace = true
+chryzantema-sem.workspace = true
+chryzantema-proto = {workspace = true, features = ["communication", "petal-metadata"]}
+chryzantema-error = {workspace = true, features = ["chryzantema-error"]}
+chryzantema-config.workspace = true

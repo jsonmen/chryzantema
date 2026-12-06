@@ -221,7 +221,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 LlamaModel::load_from_file(&backend, PathBuf::from(&path_str), &model_params)
                     .map_err(|e| InferenceError::ModelLoad {
                         path: path_str,
-                        source: e,
+                        err: format!("{e}"),
                     })?;
 
             let context_name = LlamaSession::generate_context_name();

@@ -51,12 +51,8 @@ pub enum InferenceError {
     MissingToolField { field: &'static str },
 
     // --- 4. Model & Session Management Errors ---
-    #[error("Failed to load GGUF model from path '{path}': {source}")]
-    ModelLoad {
-        path: String,
-        #[source]
-        source: llama_cpp_2::LlamaModelLoadError,
-    },
+    #[error("Failed to load GGUF model from path '{path}': {err}")]
+    ModelLoad { path: String, err: String },
 
     #[error("No active model loaded in session")]
     NoActiveModel,

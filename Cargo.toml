@@ -33,6 +33,7 @@ chryzantema-wasm-petal = { path = "crates/chryzantema-wasm-petal", version = "0.
 chryzantema-error = { path = "crates/chryzantema-error", version = "0.4.0" }
 chryzantema-sem = { path = "crates/chryzantema-sem", version = "0.4.0" }
 chryzantema-hdk = { path = "crates/chryzantema-hdk", version = "0.4.0" }
+chryzantema-mcp-petal = { path = "crates/chryzantema-mcp-petal", version = "0.4.0" }
 llama-cpp = { path = "petals/llama-cpp", version = "0.4.0" }
 
 serde = { version = "1.0.229", features = ["derive"] }
@@ -62,6 +63,7 @@ shell-words = { version = "1.1.1" }
 tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "io-util", "net", "macros", "sync", "fs", "parking_lot"]}
 futures-util = { version = "0.3.34" }
 moka = { version = "0.12.16", features = ["future"] }
+rmcp = {version = "3.12.1"}
 
 [workspace.package]
 version = "0.4.0"

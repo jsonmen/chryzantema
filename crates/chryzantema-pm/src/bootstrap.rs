@@ -1,5 +1,6 @@
 use crate::{PetalManager, fetch_wasm_petals};
 use chryzantema_error::ChryzantemaError;
+use chryzantema_mcp_petal::{McpPetal, fetch_mcp_servers};
 use chryzantema_petal::PETAL_REGISTRY;
 use chryzantema_traits::DynamicPetal;
 use chryzantema_wasm_petal::WasmPetal;
@@ -28,6 +29,15 @@ pub async fn initialize_system() -> Result<PetalManager, ChryzantemaError> {
         petal.apply_config(resolved_config).await?;
 
         let trait_object: Box<dyn DynamicPetal> = Box::new(petal);
+
+        // Register it directly into the manager
+        pm.register_petal(trait_object).await?;
+    }
+    let mcp_servers = fetch_mcp_servers(&pm.config.server.mcp_config_path).await?;
+    for (name, entry) in mcp_servers {
+        let petal = McpPetal::run_server(&name, entry).await?;
+        let trait_object: Box<dyn DynamicPetal> = Box::new(petal);
+
         // Register it directly into the manager
         pm.register_petal(trait_object).await?;
     }

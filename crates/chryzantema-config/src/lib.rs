@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 pub const CONFIG_FILENAME: &'static str = "chryzantema.toml";
+pub const MCP_FILENAME: &'static str = "mcp.json";
 pub const CORE_VERSION: &'static str = env!("CARGO_PKG_VERSION");
 static PUBLIC_SERVER_CONFIG: OnceLock<PublicServerConfig> = OnceLock::new();
 static PROJECT_DIRS: OnceLock<Option<ProjectDirs>> = OnceLock::new();
@@ -24,6 +25,7 @@ pub const DEFAULT_SPECIAL_EVENT_CHANNEL_CAPACITY: usize = 32;
 pub struct ServerConfig {
     pub socket_path: PathBuf,
     pub wasm_plugins_path: PathBuf,
+    pub mcp_config_path: PathBuf,
     pub max_concurrent_plugins: usize,
     pub stream_buffer_size: usize,
     pub stream_channel_size: usize,
@@ -57,10 +59,15 @@ impl Default for ServerConfig {
             .map_or(std::env::temp_dir().join("wasm_plugins"), |p| {
                 p.join("wasm_plugins")
             });
+        let mcp_config_path = get_config_dir().map_or(
+            std::env::temp_dir().join("chryzantema").join(MCP_FILENAME),
+            |p| p.join(MCP_FILENAME),
+        );
 
         Self {
             socket_path,
             wasm_plugins_path,
+            mcp_config_path,
             max_concurrent_plugins: DEFAULT_MAX_CONCURRENT_PLUGINS,
             stream_buffer_size: DEFAULT_STREAM_BUFFER_SIZE,
             stream_channel_size: DEFAULT_STREAM_CHANNEL_SIZE,

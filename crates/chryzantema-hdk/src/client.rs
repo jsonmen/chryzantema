@@ -1,3 +1,4 @@
+use crate::ClientConfig;
 use crate::error::ClientError;
 use crate::response_router::ResponseRouter;
 use crate::running_stream_manager::RunningStreamManager;
@@ -6,6 +7,7 @@ use chryzantema_error::CommunicationError;
 use chryzantema_proto::{Event, receive_event, send_event};
 use chryzantema_sem::{ApprovalAction, SpecialEventPayload, StreamAction};
 use chryzantema_types::Types;
+use std::path::Path;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -25,6 +27,7 @@ pub struct Client {
     event_tx: Option<mpsc::Sender<Event>>,
     read_handle: Option<JoinHandle<Result<(), ClientError>>>,
     write_handle: Option<JoinHandle<Result<(), ClientError>>>,
+    config: ClientConfig,
     petals: Vec<String>,
 }
 #[derive(Debug)]
@@ -38,17 +41,25 @@ pub enum RegularOrApproval {
     Approval(u64),
 }
 impl Client {
-    pub fn new(name: &str) -> Self {
-        Self {
+    pub fn new<P: AsRef<Path>>(name: &str, config_path: P) -> Result<Self, ClientError> {
+        let config = ClientConfig::from_file(config_path, &name.to_uppercase())?;
+        Ok(Self {
             name: name.to_string(),
             next_id: Arc::new(AtomicU64::new(1)),
-            router: Arc::new(ResponseRouter::new()),
-            running_stream_manager: Arc::new(Mutex::new(RunningStreamManager::new())),
+            router: Arc::new(ResponseRouter::new(
+                config.event_cache_size,
+                config.event_ttl_sec,
+            )),
+            running_stream_manager: Arc::new(Mutex::new(RunningStreamManager::new(
+                config.concurrent_streams,
+                config.stream_channel_size,
+            ))),
             event_tx: None,
             read_handle: None,
             write_handle: None,
+            config,
             petals: Vec::new(),
-        }
+        })
     }
 
     pub async fn connect(&mut self) -> Result<(), ClientError> {
@@ -59,7 +70,7 @@ impl Client {
         let socket_path = get_socket_path()?;
         let socket = UnixStream::connect(socket_path).await?;
         let (reader, writer) = socket.into_split();
-        let (event_tx, event_rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
+        let (event_tx, event_rx) = mpsc::channel(self.config.event_channel_size);
 
         self.read_handle = Some(self.read_loop(
             Arc::clone(&self.router),
@@ -74,8 +85,14 @@ impl Client {
     }
 
     pub async fn disconnect(&mut self) -> Result<(), ClientError> {
-        self.router = Arc::new(ResponseRouter::new());
-        self.running_stream_manager = Arc::new(Mutex::new(RunningStreamManager::new()));
+        self.router = Arc::new(ResponseRouter::new(
+            self.config.event_cache_size,
+            self.config.event_ttl_sec,
+        ));
+        self.running_stream_manager = Arc::new(Mutex::new(RunningStreamManager::new(
+            self.config.concurrent_streams,
+            self.config.stream_channel_size,
+        )));
 
         // 1. Close the write channel first so write_loop can exit cleanly.
         self.event_tx = None;

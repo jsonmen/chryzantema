@@ -6,25 +6,25 @@ use std::time::Duration;
 use tokio::sync::{Mutex, oneshot};
 use tokio::time::timeout;
 
-const EVENT_TTL: Duration = Duration::from_secs(120);
-const MAX_CAPACITY: u64 = 4096;
-
 pub struct ResponseRouter {
     ready: Cache<u64, Event>,
     waiters: DashMap<u64, oneshot::Sender<Event>>,
+    event_ttl: Duration,
     handoff: Mutex<()>,
 }
 
 impl ResponseRouter {
-    pub fn new() -> Self {
+    pub fn new(event_cache_size: u64, event_ttl_sec: u64) -> Self {
+        let event_ttl = Duration::from_secs(event_ttl_sec);
         let ready = Cache::builder()
-            .time_to_live(EVENT_TTL)
-            .max_capacity(MAX_CAPACITY)
+            .time_to_live(event_ttl)
+            .max_capacity(event_cache_size)
             .build();
 
         Self {
             ready,
             waiters: DashMap::new(),
+            event_ttl,
             handoff: Mutex::new(()),
         }
     }
@@ -42,7 +42,7 @@ impl ResponseRouter {
             rx
         };
 
-        match timeout(EVENT_TTL, rx).await {
+        match timeout(self.event_ttl, rx).await {
             Ok(Ok(event)) => Ok(event),
             Ok(Err(_closed)) => {
                 self.waiters.remove(&event_id);

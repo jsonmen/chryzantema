@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct ClientConfig {
-    event_channel_size: usize,
-    stream_channel_size: usize,
-    event_ttl_sec: usize,
-    concurent_streams: usize,
+    pub event_channel_size: usize,
+    pub stream_channel_size: usize,
+    pub event_cache_size: u64,
+    pub event_ttl_sec: u64,
+    pub concurrent_streams: usize,
 }
 impl ClientConfig {
     pub fn from_file<P: AsRef<Path>>(config_path: P, prefix: &str) -> Result<Self, ClientError> {
@@ -30,8 +31,9 @@ impl Default for ClientConfig {
         Self {
             event_channel_size: 128,
             stream_channel_size: 64,
+            event_cache_size: 128,
             event_ttl_sec: 600,
-            concurent_streams: 5,
+            concurrent_streams: 5,
         }
     }
 }

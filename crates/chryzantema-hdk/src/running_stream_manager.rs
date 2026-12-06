@@ -4,28 +4,20 @@ use chryzantema_sem::{SpecialEventPayload, StreamAction};
 use chryzantema_types::Types;
 use std::collections::{HashMap, HashSet};
 use tokio::sync::mpsc;
-
-const CONCURRENT_STREAMS: usize = 5;
-const STREAM_CHANNEL_SIZE: usize = 64;
-
 pub struct RunningStreamManager {
     running_streams: HashSet<u64>,
     senders: HashMap<u64, mpsc::Sender<Types>>,
     receivers: HashMap<u64, mpsc::Receiver<Types>>,
-}
-
-impl Default for RunningStreamManager {
-    fn default() -> Self {
-        Self::new()
-    }
+    stream_channel_size: usize,
 }
 
 impl RunningStreamManager {
-    pub fn new() -> Self {
+    pub fn new(concurrent_streams: usize, stream_channel_size: usize) -> Self {
         Self {
-            running_streams: HashSet::with_capacity(CONCURRENT_STREAMS),
+            running_streams: HashSet::with_capacity(concurrent_streams),
             senders: HashMap::new(),
             receivers: HashMap::new(),
+            stream_channel_size,
         }
     }
 
@@ -34,7 +26,7 @@ impl RunningStreamManager {
             return Err(ClientError::StreamAlreadyExists(stream_id));
         }
 
-        let (tx, rx) = mpsc::channel(STREAM_CHANNEL_SIZE);
+        let (tx, rx) = mpsc::channel(self.stream_channel_size);
         self.running_streams.insert(stream_id);
         self.senders.insert(stream_id, tx);
         self.receivers.insert(stream_id, rx);

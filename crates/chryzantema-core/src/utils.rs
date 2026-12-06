@@ -20,7 +20,7 @@ pub fn into_special_event(event: Event) -> Result<SpecialEvent, ChryzantemaError
         )
     })?;
 
-    let SpecialEventPayload::ApprovalEvent { action, .. } = payload else {
+    let SpecialEventPayload::Approval { action, .. } = payload else {
         return Err(ChryzantemaError::Custom(
             "Core shouldn't receive from socket any other special tvent than ApprovalEvent"
                 .to_string(),

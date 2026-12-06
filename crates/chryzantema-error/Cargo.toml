@@ -6,11 +6,12 @@ edition.workspace = true
 [features]
 petal-error = ["dep:reqwest"]
 inference-error = ["dep:minijinja", "dep:regex", "communication-error"]
-chryzantema-error = ["petal-error", "inference-error", "dep:tokio"]
+chryzantema-error = ["petal-error", "inference-error", "dep:tokio", "dep:rmcp"]
 event-error = ["petal-error", "inference-error"]
 communication-error = []
 
 [dependencies]
+rmcp = {workspace = true, features = ["client"], optional = true } 
 tokio = { workspace = true, optional = true }
 minijinja = { workspace = true, optional = true }
 regex = { workspace = true, optional = true }

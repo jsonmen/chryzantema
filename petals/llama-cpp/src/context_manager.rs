@@ -165,9 +165,10 @@ impl<'a> ContextManager<'a> {
         for (i, m) in self.history.iter().enumerate() {
             let is_last = i + 1 == len;
             let rendered = template.render(context!(
-            role => &m.role,
-            message => &m.message,
-            add_generation_prompt => add_generation_prompt && is_last,
+                role => &m.role,
+                message => &m.message,
+                tools => &self.tools,
+                add_generation_prompt => add_generation_prompt && is_last,
             ))?;
 
             out.push_str(&rendered);
@@ -185,23 +186,16 @@ impl<'a> ContextManager<'a> {
         let mut out = String::new();
 
         if self.history.is_empty() && role != "system" {
-            // only system prompt and tool definition without special tokens
-            let sys_content = template.render(context!(
-            raw => true,
-            role => "system",
-            message => &self.system_prompt,
-            tools => &self.tools,
-            ))?;
             self.history.push(ChatMessage {
                 role: "system".into(),
-                message: sys_content,
+                message: self.system_prompt.clone(),
             });
 
             out.push_str(&template.render(context!(
-            role => "system",
-            message => &self.system_prompt,
-            tools => &self.tools,
-            add_generation_prompt => false,
+                role => "system",
+                message => &self.system_prompt,
+                tools => &self.tools,
+                add_generation_prompt => false,
             ))?);
         }
 
@@ -211,9 +205,10 @@ impl<'a> ContextManager<'a> {
         });
 
         out.push_str(&template.render(context!(
-        role => &role,
-        message => &message,
-        add_generation_prompt => true,
+            role => &role,
+            message => &message,
+            tools => &self.tools,
+            add_generation_prompt => true,
         ))?);
 
         Ok(out)

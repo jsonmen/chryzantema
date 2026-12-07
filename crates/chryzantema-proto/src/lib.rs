@@ -33,7 +33,7 @@ pub use event::Event;
 
 #[cfg(feature = "model-metadata")]
 pub use model_metadata::{
-    LlamaContext, LlamaParameters, ModelEntry, ModelMetadata, ModelParameters,
+    LlamaParameters, ModelContext, ModelEntry, ModelMetadata, ModelParameters,
     OpenRouterParameters, ToolCallFormat, ToolCallKind,
 };
 

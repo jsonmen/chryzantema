@@ -12,7 +12,7 @@ extern "ExtismHost" {
     fn write_cache_file(filename: String, file_content: String);
 }
 
-const MODELS_FILE: &str = "chats.json";
+const MODELS_FILE: &str = "models.json";
 
 #[plugin_fn]
 pub fn add_model(payload: Types) -> FnResult<Types> {

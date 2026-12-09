@@ -64,7 +64,7 @@ pub(crate) fn download_hf_model_cb(
                 operation: HostOperation::Http {
                     method: "GET".to_string(),
                     url: url.clone(),
-                    source: Some(e),
+                    source: Some(Box::new(e)),
                 },
                 message: "HuggingFace model download request failed".to_string(),
             })?;
@@ -101,7 +101,7 @@ pub(crate) fn download_hf_model_cb(
                 operation: HostOperation::Http {
                     method: "GET".to_string(),
                     url: url.clone(),
-                    source: Some(e),
+                    source: Some(Box::new(e)),
                 },
                 message: "Error reading data stream chunk from HuggingFace".to_string(),
             })?;
@@ -275,7 +275,7 @@ pub(crate) fn http_request_cb(
                 operation: HostOperation::Http {
                     method: "GET".to_string(),
                     url: url.clone(),
-                    source: Some(e),
+                    source: Some(Box::new(e)),
                 },
                 message: "HTTP GET request failed".to_string(),
             })?;
@@ -298,7 +298,7 @@ pub(crate) fn http_request_cb(
                 operation: HostOperation::Http {
                     method: "GET".to_string(),
                     url: url.clone(),
-                    source: Some(e),
+                    source: Some(Box::new(e)),
                 },
                 message: "Failed to decode HTTP response body as text".to_string(),
             })?;

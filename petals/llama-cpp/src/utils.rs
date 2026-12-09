@@ -2,7 +2,10 @@ use chryzantema_proto::LlamaParameters;
 use core::num::NonZeroU32;
 use llama_cpp_2::{
     context::params::LlamaContextParams,
-    model::params::{LlamaModelParams, LlamaSplitMode},
+    model::{
+        LlamaModel,
+        params::{LlamaModelParams, LlamaSplitMode},
+    },
     sampling::LlamaSampler,
 };
 pub fn get_model_params(llama_params: &LlamaParameters) -> LlamaModelParams {
@@ -37,9 +40,10 @@ pub fn get_ctx_params(llama_params: &LlamaParameters) -> LlamaContextParams {
     params
 }
 
-pub fn get_sampler(params: &LlamaParameters) -> LlamaSampler {
+pub fn get_sampler(params: &LlamaParameters, model: &LlamaModel) -> LlamaSampler {
     LlamaSampler::chain_simple([
         LlamaSampler::penalties(
+            model.n_vocab(),
             params.repeat_last_n as i32,
             params.repeat_penalty,
             params.frequency_penalty,

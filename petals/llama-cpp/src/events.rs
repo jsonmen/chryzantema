@@ -310,7 +310,6 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
             let model_params = utils::get_model_params(&params);
             let ctx_params = utils::get_ctx_params(&params);
-            let sampler = utils::get_sampler(&params);
 
             let model =
                 LlamaModel::load_from_file(&backend, PathBuf::from(&path_str), &model_params)
@@ -318,6 +317,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                         path: path_str,
                         err: format!("{e}"),
                     })?;
+            let sampler = utils::get_sampler(&params, &model);
 
             let context_name = LlamaSession::generate_context_name();
             let session = LlamaSession::new_session(

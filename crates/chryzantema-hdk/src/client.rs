@@ -1,9 +1,7 @@
-use crate::ClientConfig;
-use crate::error::ClientError;
 use crate::response_router::ResponseRouter;
 use crate::running_stream_manager::RunningStreamManager;
-use chryzantema_config::{get_core_version, get_socket_path};
-use chryzantema_error::CommunicationError;
+use chryzantema_config::{CORE_VERSION, ClientConfig};
+use chryzantema_error::{ClientError, CommunicationError};
 use chryzantema_proto::{Event, receive_event, send_event};
 use chryzantema_sem::{ApprovalAction, SpecialEventPayload, StreamAction};
 use chryzantema_types::Types;
@@ -68,12 +66,11 @@ impl Client {
         })
     }
 
-    pub async fn connect(&mut self) -> Result<(), ClientError> {
+    pub async fn connect<P: AsRef<Path>>(&mut self, socket_path: P) -> Result<(), ClientError> {
         if self.read_handle.is_some() || self.write_handle.is_some() || self.event_tx.is_some() {
             self.disconnect().await?;
         }
 
-        let socket_path = get_socket_path()?;
         let socket = UnixStream::connect(socket_path).await?;
         let (reader, writer) = socket.into_split();
         let (event_tx, event_rx) = mpsc::channel(self.config.event_channel_size);
@@ -117,9 +114,9 @@ impl Client {
         Ok(())
     }
 
-    pub async fn reconnect(&mut self) -> Result<(), ClientError> {
+    pub async fn reconnect<P: AsRef<Path>>(&mut self, socket_path: P) -> Result<(), ClientError> {
         self.disconnect().await?;
-        self.connect().await
+        self.connect(socket_path).await
     }
     fn read_loop(
         &self,
@@ -210,10 +207,9 @@ impl Client {
     }
 
     pub async fn ensure_core_version(&self, desired_version: String) -> Result<(), ClientError> {
-        let core_version = get_core_version()?;
-        if desired_version != core_version {
+        if desired_version != CORE_VERSION {
             return Err(ClientError::IncompatibleCoreVersion {
-                current_version: core_version,
+                current_version: CORE_VERSION.to_string(),
                 desired_version,
             });
         }
@@ -237,7 +233,7 @@ impl Client {
 
         tx.send(event)
             .await
-            .map_err(|unsent| ClientError::EventSend(unsent.0))?;
+            .map_err(|unsent| ClientError::send_err(unsent.0))?;
 
         Ok(id)
     }
@@ -326,7 +322,7 @@ impl Client {
         };
         tx.send(event)
             .await
-            .map_err(|unsent| ClientError::EventSend(unsent.0))?;
+            .map_err(|unsent| ClientError::send_err(unsent.0))?;
         Ok(())
     }
     pub async fn respond_approval_with_message(

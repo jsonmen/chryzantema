@@ -1,5 +1,5 @@
 mod petals;
-use chryzantema_config::get_socket_path;
+use chryzantema_config::{get_config, get_default_config_path};
 use chryzantema_core::run_server;
 use chryzantema_pm::initialize_system;
 use chryzantema_proto::{Event, receive_event, send_event};
@@ -9,6 +9,7 @@ use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
 use serde_json::json;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::io::{ReadHalf, WriteHalf, split};
 use tokio::net::UnixStream;
@@ -20,6 +21,13 @@ fn build_cli() -> Command {
         .version("1.0")
         .author("jsonmen")
         .about("todo: add proper description")
+        .arg(
+            Arg::new("config")
+                .long("config")
+                .global(true)
+                .value_parser(clap::value_parser!(PathBuf))
+                .help("Path to client configuration file"),
+        )
         .subcommand(
             Command::new("repl").about("Enter interactive REPL mode to send multiple events"),
         )
@@ -199,27 +207,32 @@ async fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
         .init();
+    let default_config_path = get_default_config_path()?;
     let matches = build_cli().get_matches();
-    let socket_path = get_socket_path()?;
+
+    let config_path: PathBuf = matches
+        .get_one::<PathBuf>("config")
+        .cloned()
+        .unwrap_or_else(|| default_config_path.clone());
+
+    let config = get_config(config_path.clone(), "CHRYZANTEMA")?;
 
     match matches.subcommand() {
         Some(("send", sub_m)) => {
-            // One-off connection variant
-            let stream = UnixStream::connect(socket_path).await?;
+            let stream = UnixStream::connect(config.server.socket_path).await?;
             let (mut reader, mut writer) = split(stream);
             handle_send(sub_m, &mut writer, &mut reader).await?;
         }
         Some(("repl", _)) => {
-            // Persistent connection variant
-            run_repl(socket_path).await?;
+            run_repl(config.server.socket_path).await?;
         }
         Some((_, _)) => unreachable!(),
         None => {
             tracing::info!("Chryzantema server running...");
-            let pm = initialize_system().await?;
+            let pm = initialize_system(config_path).await?;
             let arc_pm = Arc::new(pm);
             Arc::clone(&arc_pm).register_pm_petal().await;
-            run_server(socket_path, arc_pm).await?;
+            run_server(config.server.socket_path, arc_pm).await?;
         }
     }
 

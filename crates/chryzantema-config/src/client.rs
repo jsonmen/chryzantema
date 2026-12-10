@@ -1,4 +1,4 @@
-use crate::error::ClientError;
+use chryzantema_error::ClientError;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 

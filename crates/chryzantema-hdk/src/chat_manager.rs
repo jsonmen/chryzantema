@@ -1,8 +1,8 @@
-use crate::ClientError;
 use crate::client::Client;
 use crate::inference::InferenceExt;
 use crate::utils::{call_petal_expect_success, call_petal_expect_value, to_value_payload};
 use async_trait::async_trait;
+use chryzantema_error::ClientError;
 use chryzantema_proto::{ChatEntry, ChatListItem, ChatMetadata};
 use chryzantema_types::Types;
 

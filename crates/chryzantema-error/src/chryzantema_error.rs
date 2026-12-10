@@ -94,6 +94,9 @@ pub enum ChryzantemaError {
     #[error("External MCP server initialization error: {0}")]
     McpServerInitializationError(#[from] rmcp::service::ClientInitializeError),
 
+    #[error("Config intialization error: {0}")]
+    ConfigInit(#[from] config::ConfigError),
+
     #[error("{0}")]
     Custom(String),
 }
@@ -152,5 +155,8 @@ impl ChryzantemaError {
             petal_name: petal_name.to_string(),
             source,
         }
+    }
+    pub fn custom(msg: &str) -> Self {
+        Self::Custom(msg.to_string())
     }
 }

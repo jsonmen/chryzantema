@@ -1,7 +1,7 @@
 mod bootstrap;
 mod utils;
 pub use bootstrap::initialize_system;
-use chryzantema_config::{CONFIG_FILENAME, ChryzantemaConfig, get_config_dir};
+use chryzantema_config::{ChryzantemaConfig, get_config};
 use chryzantema_error::{ChryzantemaError, PetalError};
 use chryzantema_proto::Event;
 use chryzantema_proto::PetalMetadata;
@@ -10,7 +10,7 @@ use chryzantema_traits::DynamicPetal;
 use chryzantema_types::Types;
 use chryzantema_wasm_petal::WasmPetal;
 use dashmap::DashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 pub(crate) use utils::fetch_wasm_petals;
@@ -27,25 +27,15 @@ pub struct PetalManager {
 }
 
 impl PetalManager {
-    pub fn new() -> Self {
-        let mut config_file = PathBuf::new();
-        config_file.push(get_config_dir().unwrap());
-        config_file.push(CONFIG_FILENAME);
-        let settings = config::Config::builder()
-            .add_source::<config::File<config::FileSourceFile, config::FileFormat>>(
-                config_file.into(),
-            )
-            .add_source(config::Environment::with_prefix("CHRYZANTEMA"))
-            .build()
-            .unwrap();
-        let config: ChryzantemaConfig = settings.try_deserialize().unwrap();
-        config.init_public_server_config().unwrap();
+    pub fn new<P: AsRef<Path>>(config_path: P, env_prefix: &str) -> Result<Self, ChryzantemaError> {
+        let config = get_config(config_path, env_prefix)?;
+        config.init_public_server_config()?;
 
-        Self {
+        Ok(Self {
             config,
             petal_senders: Arc::new(DashMap::new()),
             petals_metadata: Arc::new(DashMap::new()),
-        }
+        })
     }
 
     /// Registers PetalManager as a petal

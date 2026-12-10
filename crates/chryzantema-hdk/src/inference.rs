@@ -1,9 +1,9 @@
-use crate::ClientError;
 use crate::client::{Client, ReceivedEvent};
 use crate::utils::{
     call_petal_expect_success, call_petal_expect_value, decode_json_value, to_value_payload,
 };
 use async_trait::async_trait;
+use chryzantema_error::ClientError;
 use chryzantema_proto::{ChatMessage, ChatMetadata, ModelContext, ModelMetadata, Prompt};
 use chryzantema_types::Types;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

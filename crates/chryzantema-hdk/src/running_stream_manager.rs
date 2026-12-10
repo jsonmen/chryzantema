@@ -1,4 +1,4 @@
-use crate::error::ClientError;
+use chryzantema_error::ClientError;
 use chryzantema_proto::Event;
 use chryzantema_sem::{SpecialEventPayload, StreamAction};
 use chryzantema_types::Types;

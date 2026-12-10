@@ -1,4 +1,4 @@
-use chryzantema_hdk::ClientConfig;
+use chryzantema_config::ClientConfig;
 use chryzantema_proto::PetalConfig;
 pub const CONTEXT_MANAGER_SETTING_KEY: &'static str = "context-manager";
 pub fn config() -> Option<PetalConfig> {

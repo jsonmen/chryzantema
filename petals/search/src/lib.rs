@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 #[host_fn]
 extern "ExtismHost" {
-    fn http_request(url: String) -> String; // json string response
+    fn http_get(url: String) -> String; // json string response
 }
 
 #[derive(Serialize, Deserialize)]
@@ -84,7 +84,7 @@ pub fn search(payload: Types) -> FnResult<Types> {
     );
 
     // Call the host's HTTP request function
-    let response_str = unsafe { http_request(search_url)? };
+    let response_str = unsafe { http_get(search_url)? };
 
     // Parse the SearXNG JSON response
     let searxng_response: SearXNGResponse =

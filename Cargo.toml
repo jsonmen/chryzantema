@@ -45,7 +45,7 @@ tracing = { version = "0.1.44" }
 dashmap = { version = "6.2.1" }
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
 extism = { version = "1.41.0", default-features = false, features = ["register-filesystem"]}
-llama-cpp-2 = { version = "=0.1.140", features = ["cuda"] }
+llama-cpp-2 = { version = "0.1.161", features = ["cuda"] }
 minijinja = { version = "3.1.0" }
 regex = { version = "1.13.2" }
 thiserror = { version = "2.0.21" }

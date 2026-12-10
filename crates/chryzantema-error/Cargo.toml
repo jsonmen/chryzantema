@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-petal-error = ["dep:reqwest"]
+petal-error = []
 inference-error = ["dep:minijinja", "dep:regex", "communication-error"]
-chryzantema-error = ["petal-error", "inference-error", "dep:tokio", "dep:rmcp"]
+chryzantema-error = ["petal-error", "inference-error", "dep:tokio", "dep:rmcp", "dep:extism"]
 event-error = ["petal-error", "inference-error"]
 communication-error = []
 
@@ -14,8 +14,7 @@ communication-error = []
 rmcp = {workspace = true, features = ["client"], optional = true } 
 tokio = { workspace = true, optional = true }
 minijinja = { workspace = true, optional = true }
+extism = { workspace = true, optional = true }
 regex = { workspace = true, optional = true }
-reqwest = { workspace = true, optional = true }
 serde_json = { workspace = true }
 thiserror.workspace = true
-extism.workspace = true

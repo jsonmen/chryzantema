@@ -84,7 +84,7 @@ pub enum HostOperation {
     Http {
         method: String,
         url: String,
-        source: Option<reqwest::Error>,
+        source: Option<Box<dyn StdError + Send + Sync>>,
     },
     Read {
         path: String,

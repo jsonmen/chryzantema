@@ -1,3 +1,4 @@
+pub mod config;
 pub mod context_manager;
 pub mod events;
 pub mod metadata;
@@ -17,12 +18,12 @@ use std::sync::{Arc, Mutex};
 pub fn bootstrap_llama_cpp() -> Petal<LlamaCppContext> {
     let context = LlamaCppContext {
         backend: Arc::new(LlamaBackend::init().expect("llama.cpp backend initialization failure")),
+        config: None,
         active_sessions: Arc::new(DashMap::new()),
         current_model_name: Arc::new(Mutex::new(None)),
     };
-    let metadata = metadata::metadata();
-
-    let mut plugin = Petal::new("llama-cpp", metadata, context);
+    let mut plugin =
+        Petal::new_with_factory("llama-cpp", metadata::metadata, config::config, context);
     register_events(&mut plugin);
 
     plugin

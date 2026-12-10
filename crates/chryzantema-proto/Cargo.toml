@@ -17,7 +17,7 @@ prompt = []
 
 [dependencies]
 chryzantema-types = { workspace = true, optional = true }
-chryzantema-error = {workspace = true, features = ["chryzantema-error", "communication-error"]}
+chryzantema-error = {workspace = true, features = ["communication-error"]}
 
 serde.workspace = true
 serde_json.workspace = true

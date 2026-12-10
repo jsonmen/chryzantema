@@ -56,6 +56,15 @@ impl PetalConfig {
             }
         }
     }
+    /// Just moves default values into ResolvedConfig
+    pub fn to_resolved_config(self) -> ResolvedConfig {
+        let values = self
+            .config_values
+            .into_iter()
+            .map(|(k, v)| (k, v.default_value))
+            .collect();
+        ResolvedConfig { values }
+    }
 }
 
 #[macro_export]

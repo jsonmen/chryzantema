@@ -27,6 +27,10 @@
           config.allowUnfree = true;
         };
 
+        # Single source of truth for the C/C++/CUDA host stdenv.
+        # Switch to `pkgs.stdenv` if you want to test the nixpkgs default GCC instead of GCC 13.
+        targetStdenv = pkgs.gcc13Stdenv;
+
         rustToolchain = pkgs.rust-bin.stable.latest.default.override {
           targets = [ "wasm32-unknown-unknown" ];
           extensions = [
@@ -36,7 +40,7 @@
           ];
         };
 
-        customRustPlatform = pkgs.makeRustPlatform {
+        customRustPlatform = (pkgs.makeRustPlatform.override { stdenv = targetStdenv; }) {
           cargo = rustToolchain;
           rustc = rustToolchain;
         };
@@ -49,23 +53,26 @@
         cuda_cudart_stubs = pkgs.lib.getOutput "stubs" cuda_cudart;
         libcublas_static = pkgs.lib.getOutput "static" libcublas;
 
-        rustStdenv = pkgs.gcc13Stdenv;
-
         commonEnv = {
           LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
           CUDA_TOOLKIT_ROOT = "${cuda_nvcc}";
           BINDGEN_EXTRA_CLANG_ARGS = [
             "-isystem ${pkgs.llvmPackages.libclang.lib}/lib/clang/${pkgs.llvmPackages.libclang.version}/include"
-            "-isystem ${pkgs.stdenv.cc.libc.dev}/include"
+            "-isystem ${targetStdenv.cc.libc.dev}/include"
           ];
           RUSTFLAGS = "-L ${cuda_cudart}/lib -L ${cuda_cudart_static}/lib -L ${libcublas}/lib -L ${libcublas_static}/lib -L ${cuda_cudart_stubs}/lib/stubs";
           RUST_MIN_STACK = "2147483648";
 
+          CC = "${targetStdenv.cc}/bin/gcc";
+          CXX = "${targetStdenv.cc}/bin/g++";
+          CUDAHOSTCXX = "${targetStdenv.cc}/bin/g++";
+
           CMAKE_BUILD_PARALLEL_LEVEL = "1";
           MAX_JOBS = "1";
 
-          LLAMA_CPP_SYS_2_CMAKE_ARGS = "-DCMAKE_BUILD_PARALLEL_LEVEL=1";
+          LLAMA_CPP_SYS_2_CMAKE_ARGS = "-DCMAKE_BUILD_PARALLEL_LEVEL=1 -DCMAKE_CUDA_ARCHITECTURES=86";
         };
+
         getVersion =
           tomlPath:
           let
@@ -83,9 +90,9 @@
           in
           customRustPlatform.buildRustPackage (
             {
-              inherit pname version; # Dynamically inherited!
+              inherit pname version;
               src = ./.;
-              stdenv = rustStdenv;
+              stdenv = targetStdenv;
 
               cargoLock = {
                 lockFile = ./Cargo.lock;
@@ -101,6 +108,7 @@
               ];
 
               nativeBuildInputs = [
+                targetStdenv.cc
                 pkgs.pkg-config
                 pkgs.cmake
                 cuda_nvcc
@@ -115,9 +123,7 @@
             // commonEnv
           );
 
-        # Get root version for workspace-wide checks
         rootVersion = getVersion ./Cargo.toml;
-
       in
       {
         packages = {
@@ -149,12 +155,13 @@
               pname = "workspace-clippy";
               version = rootVersion;
               src = ./.;
-              stdenv = rustStdenv;
+              stdenv = targetStdenv;
               cargoLock = {
                 lockFile = ./Cargo.lock;
               };
 
               nativeBuildInputs = [
+                targetStdenv.cc
                 pkgs.pkg-config
                 pkgs.cmake
                 cuda_nvcc
@@ -178,7 +185,7 @@
             // commonEnv
           );
 
-          fmt = pkgs.stdenv.mkDerivation (
+          fmt = targetStdenv.mkDerivation (
             {
               name = "rust-fmt-check";
               src = ./.;
@@ -192,10 +199,10 @@
           );
         };
 
-        devShells.default = pkgs.mkShell.override { stdenv = rustStdenv; } (
+        devShells.default = pkgs.mkShell.override { stdenv = targetStdenv; } (
           {
             nativeBuildInputs = [
-              rustStdenv.cc
+              targetStdenv.cc
               pkgs.pkg-config
               pkgs.cmake
               rustToolchain
@@ -208,10 +215,6 @@
               cuda_cudart
               libcublas
             ];
-
-            CC = "gcc";
-            CXX = "g++";
-            CUDAHOSTCXX = "${rustStdenv.cc}/bin/g++";
 
             LD_LIBRARY_PATH = "${cuda_cudart}/lib:${libcublas}/lib:/run/opengl-driver/lib:/usr/lib64:/usr/lib";
           }

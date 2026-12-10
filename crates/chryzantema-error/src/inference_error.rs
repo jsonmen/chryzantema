@@ -5,100 +5,112 @@ use crate::CommunicationError;
 
 #[derive(Error, Debug)]
 pub enum InferenceError {
-    // --- 1. Configuration & IPC Errors ---
+    // --- 1. Configuration & IPC / Client Errors ---
     #[error(
-        "Server configuration missing or inaccessible: {message}{}",
-        .path.as_ref().map(|p| format!(" (path: {})", p)).unwrap_or_default()
+        "Invalid or inaccessible configuration: {message}{}",
+        .path.as_ref().map(|p| format!(" (path: {p})")).unwrap_or_default()
     )]
     Config {
         message: String,
         path: Option<String>,
     },
 
-    #[error("Unix stream IPC communication I/O error: {0}")]
+    #[error("Failed to initialize HDK client '{client_name}': {reason}")]
+    ClientInit { client_name: String, reason: String },
+
+    #[error("HDK client event dispatch or receive failed while {operation}: {reason}")]
+    ClientDispatch { operation: String, reason: String },
+
+    #[error("Failed to fetch available tools from tool manager: {reason}")]
+    ToolListing { reason: String },
+
+    #[error("Failed to process tool approval prompt: {reason}")]
+    ApprovalRequest { reason: String },
+
+    #[error("IPC stream I/O error: {0}")]
     IpcIo(#[from] std::io::Error),
 
     // --- 2. Templating & Rendering Errors ---
-    #[error("Minijinja template compilation or execution error: {0}")]
+    #[error("Chat template error in Minijinja: {0}")]
     Template(#[from] minijinja::Error),
 
-    #[error("Failed to render prompt/chat template '{template_name}': {reason}")]
+    #[error("Failed to render chat template '{template_name}': {reason}")]
     TemplateRender {
         template_name: String,
         reason: String,
     },
 
-    // --- 3. Regex & Parsing Errors ---
-    #[error("Regular expression compilation error: {0}")]
+    // --- 3. Regex & Tool Call Parsing Errors ---
+    #[error("Invalid regular expression in tool parser: {0}")]
     Regex(#[from] regex::Error),
 
     #[error(
-        "Failed to parse tool call response:\n--- Response ---\n{input}\n---------------\nReason: {reason}"
+        "Failed to parse tool call ({reason}):\n--- Model Output ---\n{input}\n--------------------"
     )]
     ToolParse { input: String, reason: String },
 
-    #[error("Failed to parse JSON payload ({source}):\n--- Payload ---\n{input}\n---------------")]
+    #[error("Invalid tool name '{name}': expected '<petal_name>::<event_name>'")]
+    InvalidToolName { name: String },
+
+    #[error("Invalid JSON in {context} ({source}):\n--- Payload ---\n{input}\n---------------")]
     InvalidJson {
+        context: &'static str,
         input: String,
         #[source]
         source: serde_json::Error,
     },
 
-    #[error("Expected JSON object for tool arguments, got: {got} (expected: {expected})")]
+    #[error("Invalid tool arguments type: expected {expected}, got {got}")]
     InvalidArgumentsType { expected: String, got: String },
 
-    #[error("Missing required field '{field}' in tool call envelope")]
+    #[error("Missing required '{field}' field in tool call payload")]
     MissingToolField { field: &'static str },
 
     // --- 4. Model & Session Management Errors ---
-    #[error("Failed to load GGUF model from path '{path}': {source}")]
-    ModelLoad {
-        path: String,
-        #[source]
-        source: llama_cpp_2::LlamaModelLoadError,
-    },
+    #[error("Failed to load GGUF model '{path}': {err}")]
+    ModelLoad { path: String, err: String },
 
-    #[error("No active model loaded in session")]
+    #[error("No model is currently loaded in the active session")]
     NoActiveModel,
 
-    #[error("Model session '{0}' not found")]
+    #[error("Model session '{0}' does not exist")]
     SessionNotFound(String),
 
-    #[error("Context session '{context}' not found in active model session '{session}'")]
+    #[error("Context '{context}' does not exist in model session '{session}'")]
     ContextNotFound { session: String, context: String },
 
-    #[error("Concurrency synchronization error (mutex poisoned): {0}")]
+    #[error("Synchronization lock poisoned: {0}")]
     MutexPoisoned(String),
 
     // --- 5. Inference, Tokenization & Execution Errors ---
     #[error(
-        "Prompt tokenization failed: {reason}{}",
-        .input_preview.as_ref().map(|p| format!("\n--- Input Preview ---\n{}\n-------------------", p)).unwrap_or_default()
+        "Failed to tokenize prompt ({reason}){}",
+        .input_preview.as_ref().map(|p| format!("\n--- Input Preview ---\n{p}\n---------------------")).unwrap_or_default()
     )]
     Tokenization {
         input_preview: Option<String>,
         reason: String,
     },
 
-    #[error("Failed to add token to LlamaBatch: {0}")]
+    #[error("Failed to append token to batch: {0}")]
     BatchAddition(String),
 
-    #[error("LLM context decoding failed (KV cache error): {0}")]
+    #[error("Context evaluation failed during decoding: {0}")]
     Decoding(String),
 
-    #[error("Context window exceeded: n_past ({n_past}) reached or exceeded n_ctx ({n_ctx})")]
+    #[error("Context window limit reached: current position ({n_past}) >= context size ({n_ctx})")]
     ContextWindowExceeded { n_past: i32, n_ctx: i32 },
 
-    #[error("Sampling or decoding error: {0}")]
+    #[error("Token sampling failed: {0}")]
     Sampling(String),
 
-    #[error("Communication error: {0}")]
+    #[error("IPC communication error: {0}")]
     Communication(#[from] CommunicationError),
 
     // --- 6. Tool Execution Errors ---
     #[error(
-        "Tool execution failed for '{function_name}': {message}{}",
-        .source.as_ref().map(|s| format!("\nCaused by: {}", s)).unwrap_or_default()
+        "Tool '{function_name}' failed: {message}{}",
+        .source.as_ref().map(|s| format!("\nCaused by: {s}")).unwrap_or_default()
     )]
     ToolExecution {
         function_name: String,
@@ -107,8 +119,8 @@ pub enum InferenceError {
         source: Option<Box<dyn StdError + Send + Sync>>,
     },
 
-    // --- 7. Custom / Fallback Errors ---
-    #[error("Custom inference error: {0}")]
+    // --- 7. Fallback / Custom Errors ---
+    #[error("{0}")]
     Custom(String),
 }
 
@@ -117,6 +129,32 @@ impl InferenceError {
         Self::Config {
             message: message.to_string(),
             path: path.map(|p| p.to_string()),
+        }
+    }
+
+    pub fn client_init(client_name: impl ToString, reason: impl ToString) -> Self {
+        Self::ClientInit {
+            client_name: client_name.to_string(),
+            reason: reason.to_string(),
+        }
+    }
+
+    pub fn client_dispatch(operation: impl ToString, reason: impl ToString) -> Self {
+        Self::ClientDispatch {
+            operation: operation.to_string(),
+            reason: reason.to_string(),
+        }
+    }
+
+    pub fn tool_listing(reason: impl ToString) -> Self {
+        Self::ToolListing {
+            reason: reason.to_string(),
+        }
+    }
+
+    pub fn approval_request(reason: impl ToString) -> Self {
+        Self::ApprovalRequest {
+            reason: reason.to_string(),
         }
     }
 
@@ -134,8 +172,19 @@ impl InferenceError {
         }
     }
 
-    pub fn invalid_json(input: impl ToString, source: serde_json::Error) -> Self {
+    pub fn invalid_tool_name(name: impl ToString) -> Self {
+        Self::InvalidToolName {
+            name: name.to_string(),
+        }
+    }
+
+    pub fn invalid_json(
+        context: &'static str,
+        input: impl ToString,
+        source: serde_json::Error,
+    ) -> Self {
         Self::InvalidJson {
+            context,
             input: input.to_string(),
             source,
         }
@@ -179,12 +228,11 @@ impl InferenceError {
     }
 }
 
-// Maintains backward compatibility for the `?` operator with serde_json::Error,
-// while still conforming to the new, more detailed variant structure.
 impl From<serde_json::Error> for InferenceError {
     fn from(source: serde_json::Error) -> Self {
         Self::InvalidJson {
-            input: "<unknown payload>".to_string(),
+            context: "payload",
+            input: "<unavailable>".to_string(),
             source,
         }
     }

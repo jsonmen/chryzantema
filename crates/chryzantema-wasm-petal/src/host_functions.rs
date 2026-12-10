@@ -162,8 +162,8 @@ pub(crate) fn read_cache_file_cb(
     let handle = ctx.handle()?;
     let filename = read_str(plugin, &inputs[0], "filename")?;
     let name = plugin_name(plugin);
-
     let content = handle.block_on(read_cache_file(&name, &filename))?;
+
     write_str(plugin, &mut outputs[0], content)?;
     Ok(())
 }
@@ -408,7 +408,6 @@ pub(crate) fn execute_bash_cb(
         stderr: out.stderr,
     })
     .map_err(|e| PetalError::Custom(format!("Failed to serialize command output: {}", e)))?;
-
     write_str(plugin, &mut outputs[0], encoded)?;
     Ok(())
 }

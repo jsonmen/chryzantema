@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 pub const CONFIG_FILENAME: &'static str = "chryzantema.toml";
+pub const MCP_FILENAME: &'static str = "mcp.json";
+pub const CORE_VERSION: &'static str = env!("CARGO_PKG_VERSION");
 static PUBLIC_SERVER_CONFIG: OnceLock<PublicServerConfig> = OnceLock::new();
 static PROJECT_DIRS: OnceLock<Option<ProjectDirs>> = OnceLock::new();
 
@@ -23,17 +25,20 @@ pub const DEFAULT_SPECIAL_EVENT_CHANNEL_CAPACITY: usize = 32;
 pub struct ServerConfig {
     pub socket_path: PathBuf,
     pub wasm_plugins_path: PathBuf,
+    pub mcp_config_path: PathBuf,
     pub max_concurrent_plugins: usize,
     pub stream_buffer_size: usize,
     pub stream_channel_size: usize,
     pub event_channel_capacity: usize,
     pub event_response_channel_capacity: usize,
     pub special_event_channel_capacity: usize,
+    pub version: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct PublicServerConfig {
     pub socket_path: PathBuf,
+    pub version: String,
     pub max_concurrent_plugins: usize,
     pub stream_buffer_size: usize,
     pub stream_channel_size: usize,
@@ -54,16 +59,22 @@ impl Default for ServerConfig {
             .map_or(std::env::temp_dir().join("wasm_plugins"), |p| {
                 p.join("wasm_plugins")
             });
+        let mcp_config_path = get_config_dir().map_or(
+            std::env::temp_dir().join("chryzantema").join(MCP_FILENAME),
+            |p| p.join(MCP_FILENAME),
+        );
 
         Self {
             socket_path,
             wasm_plugins_path,
+            mcp_config_path,
             max_concurrent_plugins: DEFAULT_MAX_CONCURRENT_PLUGINS,
             stream_buffer_size: DEFAULT_STREAM_BUFFER_SIZE,
             stream_channel_size: DEFAULT_STREAM_CHANNEL_SIZE,
             event_channel_capacity: DEFAULT_EVENT_CHANNEL_CAPACITY,
             event_response_channel_capacity: DEFAULT_EVENT_RESPONSE_CHANNEL_CAPACITY,
             special_event_channel_capacity: DEFAULT_SPECIAL_EVENT_CHANNEL_CAPACITY,
+            version: CORE_VERSION.to_string(),
         }
     }
 }
@@ -83,6 +94,7 @@ impl ChryzantemaConfig {
                 max_concurrent_plugins: self.server.max_concurrent_plugins,
                 stream_buffer_size: self.server.stream_buffer_size,
                 stream_channel_size: self.server.stream_channel_size,
+                version: self.server.version.clone(),
             })
             .map_err(|_| {
                 ChryzantemaError::Custom("Public server config was initialized before".to_string())
@@ -206,4 +218,18 @@ pub fn get_socket_path() -> Result<PathBuf, ChryzantemaError> {
         ChryzantemaError::Custom(format!("Failed to deserialize chryzantema config: {e}"))
     })?;
     Ok(config.server.socket_path)
+}
+pub fn get_core_version() -> Result<String, ChryzantemaError> {
+    let config_file = get_config_file()?;
+    let settings = config::Config::builder()
+        .add_source::<config::File<config::FileSourceFile, config::FileFormat>>(config_file.into())
+        .add_source(config::Environment::with_prefix("CHRYZANTEMA"))
+        .build()
+        .map_err(|e| {
+            ChryzantemaError::Custom(format!("Failed to build chryzantema config: {e}"))
+        })?;
+    let config: ChryzantemaConfig = settings.try_deserialize().map_err(|e| {
+        ChryzantemaError::Custom(format!("Failed to deserialize chryzantema config: {e}"))
+    })?;
+    Ok(config.server.version.clone())
 }

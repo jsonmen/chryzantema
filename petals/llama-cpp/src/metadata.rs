@@ -75,7 +75,7 @@ pub fn metadata() -> PetalMetadata {
                                             PropertyDescription {
                                                 type_: "string".to_string(),
                                                 description: Some("Content of the message.".to_string()),
-                                                ..Default::default() 
+                                                ..Default::default()
                                             },
                                         );
                                         msg_props
@@ -123,7 +123,7 @@ pub fn metadata() -> PetalMetadata {
                             PropertyDescription {
                                 type_: "string".to_string(),
                                 description: Some("System prompt that will be used for this model session.".to_string()),
-                                ..Default::default() 
+                                ..Default::default()
                             },
                         );
 
@@ -437,7 +437,8 @@ pub fn metadata() -> PetalMetadata {
             events.insert(
                 "unload".to_string(),
                 EventDescription {
-                    description: "Unload (remove) a previously loaded model session by name.".to_string(),
+                    description: "Unload (remove) a previously loaded model session by name."
+                        .to_string(),
                     properties: {
                         let mut props = HashMap::new();
                         props.insert(
@@ -470,7 +471,8 @@ pub fn metadata() -> PetalMetadata {
             events.insert(
                 "load_session".to_string(),
                 EventDescription {
-                    description: "Switch the active session to an already-loaded session by name.".to_string(),
+                    description: "Switch the active session to an already-loaded session by name."
+                        .to_string(),
                     properties: {
                         let mut props = HashMap::new();
                         props.insert(
@@ -494,7 +496,8 @@ pub fn metadata() -> PetalMetadata {
             events.insert(
                 "enable_chat_mode".to_string(),
                 EventDescription {
-                    description: "Enable chat mode on the currently active model session.".to_string(),
+                    description: "Enable chat mode on the currently active model session."
+                        .to_string(),
                     properties: HashMap::new(),
                     required: vec![],
                     additional_properties: false,
@@ -505,7 +508,8 @@ pub fn metadata() -> PetalMetadata {
             events.insert(
                 "disable_chat_mode".to_string(),
                 EventDescription {
-                    description: "Disable chat mode on the currently active model session.".to_string(),
+                    description: "Disable chat mode on the currently active model session."
+                        .to_string(),
                     properties: HashMap::new(),
                     required: vec![],
                     additional_properties: false,

@@ -30,7 +30,7 @@ pub enum SpecialEventKind {
 
 #[derive(Serialize, Deserialize, Debug)]
 pub enum SpecialEventPayload {
-    ApprovalEvent {
+    Approval {
         action: ApprovalAction,
         message: Option<String>,
     },

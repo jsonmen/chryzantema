@@ -53,7 +53,7 @@ pub async fn handle_approval(
 
             pending_approvals.insert(event_id, approval_event.approval_tx);
 
-            let special_payload = SpecialEventPayload::ApprovalEvent {
+            let special_payload = SpecialEventPayload::Approval {
                 action: ApprovalAction::Ask,
                 message: Some(approval_event.message),
             };

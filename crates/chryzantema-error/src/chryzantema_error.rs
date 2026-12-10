@@ -91,6 +91,9 @@ pub enum ChryzantemaError {
     #[error("Mutex for petal '{petal_name}' was poisoned")]
     MutexPoisoned { petal_name: String },
 
+    #[error("External MCP server initialization error: {0}")]
+    McpServerInitializationError(#[from] rmcp::service::ClientInitializeError),
+
     #[error("{0}")]
     Custom(String),
 }

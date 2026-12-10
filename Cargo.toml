@@ -10,11 +10,13 @@ lto = "fat"
 codegen-units = 1
 
 [workspace]
-members = ["blossoms/chz", "crates/chryzantema", "crates/chryzantema-config",
+members = ["crates/chryzantema", "crates/chryzantema-config",
     "crates/chryzantema-core", "crates/chryzantema-error", "crates/chryzantema-sem", "crates/chryzantema-petal", 
     "crates/chryzantema-pm", "crates/chryzantema-proto", "crates/chryzantema-traits",
     "crates/chryzantema-types", "crates/chryzantema-wasm-petal", 
-    "petals/*", "crates/chryzantema-functions",
+    "crates/chryzantema-functions",
+    "crates/chryzantema-mcp-petal",
+    "crates/chryzantema-hdk","petals/*", 
 ]
 
 resolver = "2"
@@ -32,6 +34,8 @@ chryzantema-wasm-petal = { path = "crates/chryzantema-wasm-petal", version = "0.
 chryzantema-error = { path = "crates/chryzantema-error", version = "0.4.0" }
 chryzantema-sem = { path = "crates/chryzantema-sem", version = "0.4.0" }
 chryzantema-functions = { path = "crates/chryzantema-functions", version = "0.4.0" }
+chryzantema-hdk = { path = "crates/chryzantema-hdk", version = "0.4.0" }
+chryzantema-mcp-petal = { path = "crates/chryzantema-mcp-petal", version = "0.4.0" }
 llama-cpp = { path = "petals/llama-cpp", version = "0.4.0" }
 
 serde = { version = "1.0.229", features = ["derive"] }
@@ -43,7 +47,7 @@ tracing = { version = "0.1.44" }
 dashmap = { version = "6.2.1" }
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
 extism = { version = "1.41.0", default-features = false, features = ["register-filesystem"]}
-llama-cpp-2 = { version = "=0.1.140", features = ["cuda"] }
+llama-cpp-2 = { version = "0.1.161", features = ["cuda"] }
 minijinja = { version = "3.1.0" }
 regex = { version = "1.13.2" }
 thiserror = { version = "2.0.21" }
@@ -60,6 +64,8 @@ rustyline = { version = "19.0.0" }
 shell-words = { version = "1.1.1" }
 tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "io-util", "net", "macros", "sync", "fs", "parking_lot", "process"]}
 futures-util = { version = "0.3.34" }
+moka = { version = "0.12.16", features = ["future"] }
+rmcp = {version = "3.12.1"}
 
 [workspace.package]
 version = "0.4.0"

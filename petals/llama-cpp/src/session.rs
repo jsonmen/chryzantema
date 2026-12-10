@@ -10,7 +10,7 @@ use llama_cpp_2::{
     context::{LlamaContext, params::LlamaContextParams},
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
-    model::{AddBos, LlamaModel},
+    model::LlamaModel,
     sampling::LlamaSampler,
 };
 use ouroboros::self_referencing;
@@ -119,6 +119,7 @@ impl LlamaSession {
             let current_context_name = fields.current_context_name.clone();
             let sampler = &mut fields.active_sampler.0;
             let params = fields.params;
+            let vocab = model.vocab();
 
             let ctx_session = fields
                 .contexts
@@ -138,10 +139,7 @@ impl LlamaSession {
             }
 
             let prompt = context_manager.add_chat_message(role, message)?;
-
-            let tokens = model
-                .str_to_token(&prompt, AddBos::Never)
-                .map_err(|e| InferenceError::tokenization(e.to_string(), None::<String>))?;
+            let tokens = vocab.tokenize(prompt.as_bytes(), true, true);
 
             if tokens.is_empty() {
                 return Ok(String::new());
@@ -164,25 +162,21 @@ impl LlamaSession {
             let mut decoder = encoding_rs::UTF_8.new_decoder();
             let mut response_text = String::new();
             let n_ctx = ctx.n_ctx() as i32;
-            let eos_token = model.token_eos();
+            let eos_token = vocab.eos();
             let mut last_tool_call_end = 0;
 
             while *n_past < n_ctx {
                 let next_token = sampler.sample(ctx, batch.n_tokens() - 1);
                 sampler.accept(next_token);
 
-                if model.is_eog_token(next_token) || next_token == eos_token {
+                if vocab.is_eog(next_token) || next_token == eos_token {
                     if let Some((tool_call_end, tool_response)) =
                         context_manager.call_tool(&response_text[last_tool_call_end..])?
                     {
                         let tool_response_prompt = context_manager
                             .add_chat_message(String::from("tool"), tool_response)?;
 
-                        let tokens = model
-                            .str_to_token(&tool_response_prompt, AddBos::Never)
-                            .map_err(|e| {
-                                InferenceError::tokenization(e.to_string(), None::<String>)
-                            })?;
+                        let tokens = vocab.tokenize(tool_response_prompt.as_bytes(), true, true);
 
                         if !tokens.is_empty() {
                             batch.clear();
@@ -208,10 +202,10 @@ impl LlamaSession {
                     }
                     break;
                 }
-
-                let output_piece = model
-                    .token_to_piece(next_token, &mut decoder, true, None)
-                    .map_err(|e| InferenceError::Sampling(e.to_string()))?;
+                let vocab = model.vocab();
+                let output_bytes = vocab.token_to_piece(next_token, true, None);
+                let mut output_piece = String::new();
+                let _ = decoder.decode_to_string(&output_bytes, &mut output_piece, false);
                 response_text.push_str(&output_piece);
 
                 batch.clear();
@@ -254,9 +248,8 @@ impl LlamaSession {
             context_manager.extend_history(messages);
 
             let full_prompt = context_manager.render_history(false)?;
-            let tokens = model
-                .str_to_token(&full_prompt, AddBos::Always)
-                .map_err(|e| InferenceError::tokenization(e.to_string(), None::<String>))?;
+            let vocab = model.vocab();
+            let tokens = vocab.tokenize(full_prompt.as_bytes(), true, true);
 
             if tokens.is_empty() {
                 ctx_session.chat_mode = true;
@@ -342,6 +335,7 @@ pub type SharedSession = Arc<Mutex<LlamaSession>>;
 
 pub struct LlamaCppContext {
     pub backend: Arc<LlamaBackend>,
+    pub config: Option<ResolvedConfig>,
     pub active_sessions: Arc<DashMap<String, SharedSession>>,
     pub current_model_name: Arc<Mutex<Option<String>>>,
 }
@@ -369,8 +363,10 @@ impl LlamaCppContext {
 impl PetalContext for LlamaCppContext {
     async fn apply_config(
         &mut self,
-        _config: Option<ResolvedConfig>,
+        config: Option<ResolvedConfig>,
     ) -> Result<(), ChryzantemaError> {
+        self.config = config;
+        // self.config = crate::config::config().map(|config| config.to_resolved_config());
         Ok(())
     }
 }

@@ -4,10 +4,10 @@ use serde::{Deserialize, Serialize};
 pub struct Prompt {
     pub role: String,
     pub message: String,
-    #[serde(default = "default_stream_true")]
+    #[serde(default = "default_stream_false")]
     pub stream: bool,
 }
 
-fn default_stream_true() -> bool {
-    true
+fn default_stream_false() -> bool {
+    false
 }

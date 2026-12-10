@@ -1,0 +1,18 @@
+[package]
+name = "chryzantema-mcp-petal"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tokio.workspace = true
+dashmap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+rmcp = {workspace = true, features = ["client", "transport-child-process"]} 
+chryzantema-traits.workspace = true
+chryzantema-types.workspace = true
+chryzantema-config.workspace = true
+chryzantema-proto = { workspace = true, features = ["event"] }
+chryzantema-error = { workspace = true, features = ["chryzantema-error"] }
+

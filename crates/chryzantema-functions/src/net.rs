@@ -51,7 +51,7 @@ pub async fn download_file(
                 operation: HostOperation::Http {
                     method: "GET".to_string(),
                     url: url.to_string(),
-                    source: Some(e),
+                    source: Some(Box::new(e)),
                 },
                 message: "Download HTTP GET request failed".to_string(),
             })?;
@@ -84,7 +84,7 @@ pub async fn download_file(
                 operation: HostOperation::Http {
                     method: "GET".to_string(),
                     url: url.to_string(),
-                    source: Some(e),
+                    source: Some(Box::new(e)),
                 },
                 message: "Error reading download stream chunk".to_string(),
             })?;
@@ -173,7 +173,7 @@ pub async fn http_get(url: &str) -> Result<String, PetalError> {
             operation: HostOperation::Http {
                 method: "GET".to_string(),
                 url: url.to_string(),
-                source: Some(e),
+                source: Some(Box::new(e)),
             },
             message: "HTTP GET request failed".to_string(),
         })?;
@@ -193,7 +193,7 @@ pub async fn http_get(url: &str) -> Result<String, PetalError> {
         operation: HostOperation::Http {
             method: "GET".to_string(),
             url: url.to_string(),
-            source: Some(e),
+            source: Some(Box::new(e)),
         },
         message: "Failed to decode HTTP GET response body as text".to_string(),
     })
@@ -226,7 +226,7 @@ pub async fn http_send(
         operation: HostOperation::Http {
             method: http_method.to_string(),
             url: url.to_string(),
-            source: Some(e),
+            source: Some(Box::new(e)),
         },
         message: format!("HTTP {} request failed", http_method),
     })?;
@@ -239,7 +239,7 @@ pub async fn http_send(
             operation: HostOperation::Http {
                 method: http_method.to_string(),
                 url: url.to_string(),
-                source: Some(e),
+                source: Some(Box::new(e)),
             },
             message: "Failed to read HTTP response body".to_string(),
         })?;

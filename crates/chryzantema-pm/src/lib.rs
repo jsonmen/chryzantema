@@ -246,18 +246,13 @@ impl PetalManager {
                 }
             }
             "list" => {
-                let petals: Vec<String> = self
+                let petals: Vec<serde_json::Value> = self
                     .petal_senders
                     .iter()
-                    .map(|entry| entry.key().clone())
+                    .map(|entry| serde_json::Value::String(entry.key().clone()))
                     .collect();
 
-                let message = if petals.is_empty() {
-                    "No petals currently loaded.".to_string()
-                } else {
-                    format!("Active petals: {}", petals.join(", "))
-                };
-                Ok(Types::Value(serde_json::Value::String(message)))
+                Ok(Types::Value(serde_json::Value::Array(petals)))
             }
             "metadata" => {
                 if let Types::Value(serde_json::Value::String(petal_name)) = payload {

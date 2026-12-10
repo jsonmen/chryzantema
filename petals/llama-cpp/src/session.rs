@@ -335,6 +335,7 @@ pub type SharedSession = Arc<Mutex<LlamaSession>>;
 
 pub struct LlamaCppContext {
     pub backend: Arc<LlamaBackend>,
+    pub config: Option<ResolvedConfig>,
     pub active_sessions: Arc<DashMap<String, SharedSession>>,
     pub current_model_name: Arc<Mutex<Option<String>>>,
 }
@@ -362,8 +363,10 @@ impl LlamaCppContext {
 impl PetalContext for LlamaCppContext {
     async fn apply_config(
         &mut self,
-        _config: Option<ResolvedConfig>,
+        config: Option<ResolvedConfig>,
     ) -> Result<(), ChryzantemaError> {
+        self.config = config;
+        // self.config = crate::config::config().map(|config| config.to_resolved_config());
         Ok(())
     }
 }

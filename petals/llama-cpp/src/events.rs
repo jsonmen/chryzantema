@@ -1,8 +1,11 @@
 use crate::ContextManager;
+use crate::config;
 use crate::session::{LlamaCppContext, LlamaSession, SharedSession};
 use crate::utils;
 use chryzantema_error::InferenceError;
+use chryzantema_hdk::ClientConfig;
 use chryzantema_petal::Petal;
+use chryzantema_proto::ResolvedConfig;
 use chryzantema_proto::{
     ChatMetadata, ModelContext as ProtoLlamaContext, ModelMetadata, ModelParameters, Prompt,
 };
@@ -81,6 +84,8 @@ fn ensure_active_context(
 /// Extracts template/tool regexes briefly, then initializes ContextManager without holding locks.
 async fn build_context_manager<'a>(
     session_arc: SharedSession,
+    context_name: &str,
+    config: Option<ResolvedConfig>,
     system_prompt: String,
     tool_allowlist: Option<Vec<String>>,
     tool_blocklist: Option<Vec<String>>,
@@ -95,8 +100,35 @@ async fn build_context_manager<'a>(
             )
         })
     };
+    let config = match config {
+        Some(conf) => match conf.values.get(config::CONTEXT_MANAGER_SETTING_KEY) {
+            Some(context_manager_settings) => {
+                serde_json::from_value::<ClientConfig>(context_manager_settings.clone()).unwrap()
+            }
+            None => serde_json::from_value::<ClientConfig>(
+                config::config()
+                    .unwrap()
+                    .to_resolved_config()
+                    .values
+                    .remove(config::CONTEXT_MANAGER_SETTING_KEY)
+                    .unwrap(),
+            )
+            .unwrap(),
+        },
+        None => serde_json::from_value::<ClientConfig>(
+            config::config()
+                .unwrap()
+                .to_resolved_config()
+                .values
+                .remove(config::CONTEXT_MANAGER_SETTING_KEY)
+                .unwrap(),
+        )
+        .unwrap(),
+    };
 
     let mut context_manager = ContextManager::new(
+        context_name,
+        config,
         system_prompt,
         chat_template,
         func_regex,
@@ -142,6 +174,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
     plugin.register_event("chat_load", |payload, ctx| {
         let active_sessions = ctx.active_sessions.clone();
         let default_model_key = ctx.current_model_name.clone();
+        let config = ctx.config.clone();
 
         Box::pin(async move {
             let Types::Value(value) = payload else {
@@ -154,7 +187,6 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 serde_json::from_value(value).map_err(InferenceError::from)?;
 
             let (_, session_arc) = get_active_session_handle(&active_sessions, &default_model_key)?;
-
             let system_prompt = meta_payload
                 .messages
                 .iter()
@@ -162,14 +194,16 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 .map(|m| m.message.clone())
                 .unwrap_or_else(|| "You are a helpful AI assistant.".to_string());
 
+            let new_ctx_name = LlamaSession::generate_context_name();
             let context_manager = build_context_manager(
                 Arc::clone(&session_arc),
+                &new_ctx_name,
+                config,
                 system_prompt,
                 meta_payload.tool_allowlist.clone(),
                 meta_payload.tool_blocklist.clone(),
             )
             .await?;
-
             {
                 let mut session = lock_session(&session_arc)?;
 
@@ -180,7 +214,6 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
                 });
 
                 if needs_context {
-                    let new_ctx_name = LlamaSession::generate_context_name();
                     session.create_context_session(new_ctx_name.clone(), context_manager)?;
                     session.with_mut(|fields| {
                         *fields.current_context_name = new_ctx_name;
@@ -454,6 +487,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
     plugin.register_event("context_create", |payload, ctx| {
         let active_sessions = ctx.active_sessions.clone();
         let current_model_name = ctx.current_model_name.clone();
+        let config = ctx.config.clone();
 
         Box::pin(async move {
             let Types::Value(value) = payload else {
@@ -469,8 +503,11 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
             let (_, session_arc) =
                 get_active_session_handle(&active_sessions, &current_model_name)?;
 
+            let name = LlamaSession::generate_context_name();
             let context_manager = build_context_manager(
                 Arc::clone(&session_arc),
+                &name,
+                config,
                 llama_ctx_meta.system_prompt,
                 llama_ctx_meta.tool_allowlist,
                 llama_ctx_meta.tool_blocklist,
@@ -479,7 +516,6 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
             let new_ctx_name = {
                 let mut session = lock_session(&session_arc)?;
-                let name = LlamaSession::generate_context_name();
                 session.create_context_session(name.clone(), context_manager)?;
                 if session.with(|f| f.current_context_name.trim().is_empty()) {
                     session.with_mut(|f| {
@@ -497,6 +533,7 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
     plugin.register_event("context_create_and_switch", |payload, ctx| {
         let active_sessions = ctx.active_sessions.clone();
         let current_model_name = ctx.current_model_name.clone();
+        let config = ctx.config.clone();
 
         Box::pin(async move {
             let Types::Value(value) = payload else {
@@ -511,9 +548,12 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
             let (_, session_arc) =
                 get_active_session_handle(&active_sessions, &current_model_name)?;
+            let name = LlamaSession::generate_context_name();
 
             let context_manager = build_context_manager(
                 Arc::clone(&session_arc),
+                &name,
+                config,
                 llama_ctx_meta.system_prompt,
                 llama_ctx_meta.tool_allowlist,
                 llama_ctx_meta.tool_blocklist,
@@ -522,7 +562,6 @@ pub fn register_events(plugin: &mut Petal<LlamaCppContext>) {
 
             let new_ctx_name = {
                 let mut session = lock_session(&session_arc)?;
-                let name = LlamaSession::generate_context_name();
                 session.create_context_session(name.clone(), context_manager)?;
                 session.with_mut(|fields| {
                     *fields.current_context_name = name.clone();

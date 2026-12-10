@@ -5,7 +5,7 @@ use crate::host_functions::{
     write_file_cb,
 };
 use async_trait::async_trait;
-use chryzantema_config::{DEFAULT_MAX_CONCURRENT_PLUGINS, public_server_config};
+use chryzantema_config::public_server_config;
 use chryzantema_error::ChryzantemaError;
 use chryzantema_proto::{PetalConfig, PetalMetadata, ResolvedConfig};
 use chryzantema_sem::SpecialEventManager;
@@ -170,8 +170,10 @@ impl WasmPetal {
 
     pub fn new<P: AsRef<Path>>(name: &str, wasm_path: P) -> Result<Self, ChryzantemaError> {
         let max_concurrent = public_server_config()
-            .map(|cfg| cfg.max_concurrent_plugins)
-            .unwrap_or(DEFAULT_MAX_CONCURRENT_PLUGINS);
+            .map(|cfg| cfg.max_concurrent_wasm_plugins)
+            .ok_or(ChryzantemaError::custom(
+                "Public Server Config isn't initialized",
+            ))?;
 
         Self::with_max_concurrency(name, wasm_path, max_concurrent)
     }

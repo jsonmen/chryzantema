@@ -1,4 +1,4 @@
-use crate::error::ClientError;
+use chryzantema_error::ClientError;
 use chryzantema_proto::Event;
 use dashmap::DashMap;
 use moka::future::Cache;

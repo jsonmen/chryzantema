@@ -1,5 +1,4 @@
-use chryzantema_error::{ChryzantemaError, CommunicationError};
-use chryzantema_proto::Event;
+use crate::{ChryzantemaError, CommunicationError};
 use chryzantema_types::Types;
 use thiserror::Error;
 
@@ -34,11 +33,11 @@ pub enum ClientError {
         current_version: String,
         desired_version: String,
     },
-    #[error("Write thread was unexpectedly dropped; Event: {0:?}")]
-    EventSend(Event),
+    #[error("Write thread was unexpectedly dropped; Event: {0}")]
+    EventSend(String),
     #[error("Stream sender was unexpectedly dropped; Id: {0}")]
     StreamSender(u64),
-    #[error("Stream receiver was unexpectedly dropped; Event: {0:?}")]
+    #[error("Stream receiver was unexpectedly dropped; Event Payload: {0:?}")]
     StreamSend(Types),
     #[error("Stream receiver was already consumed or not found; Id: {0}")]
     StreamReceiver(u64),
@@ -66,6 +65,9 @@ impl ClientError {
             desired_payload: desired_payload.to_string(),
             received_payload: received_payload.to_string(),
         }
+    }
+    pub fn send_err<T: std::fmt::Debug>(event: T) -> Self {
+        ClientError::EventSend(format!("{event:?}"))
     }
 
     pub fn payload_de(source: serde_json::Error) -> Self {

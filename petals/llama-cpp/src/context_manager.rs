@@ -1,6 +1,6 @@
-use chryzantema_config::public_server_config;
+use chryzantema_config::{ClientConfig, public_server_config};
 use chryzantema_error::InferenceError;
-use chryzantema_hdk::{Client, ClientConfig, ReceivedEvent};
+use chryzantema_hdk::{Client, ReceivedEvent};
 use chryzantema_proto::ChatMessage;
 use chryzantema_sem::request_approval;
 use chryzantema_types::Types;
@@ -32,14 +32,14 @@ impl<'a> ContextManager<'a> {
         tool_allowlist: Option<Vec<String>>,
         tool_blocklist: Option<Vec<String>>,
     ) -> Result<Self, InferenceError> {
-        let _settings = public_server_config().ok_or_else(|| {
+        let psc = public_server_config().ok_or_else(|| {
             InferenceError::config("Public server configuration is unavailable", None::<String>)
         })?;
 
         let mut client = Client::new(client_name, config)
             .map_err(|e| InferenceError::client_init(client_name, e.to_string()))?;
         client
-            .connect()
+            .connect(&psc.socket_path)
             .await
             .map_err(|e| InferenceError::client_init(client_name, e.to_string()))?;
 

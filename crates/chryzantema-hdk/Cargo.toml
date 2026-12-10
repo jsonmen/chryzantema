@@ -18,5 +18,5 @@ time.workspace = true
 chryzantema-types.workspace = true
 chryzantema-sem.workspace = true
 chryzantema-proto = {workspace = true, features = ["communication", "petal-metadata"]}
-chryzantema-error = {workspace = true, features = ["chryzantema-error"]}
+chryzantema-error = {workspace = true, features = ["chryzantema-error", "client-error"]}
 chryzantema-config.workspace = true

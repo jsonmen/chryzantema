@@ -4,11 +4,14 @@ use chryzantema_mcp_petal::{McpPetal, fetch_mcp_servers};
 use chryzantema_petal::PETAL_REGISTRY;
 use chryzantema_traits::DynamicPetal;
 use chryzantema_wasm_petal::WasmPetal;
+use std::path::Path;
 
 /// Initializes the backend system.
 /// Automatically discovers and registers all petals using the compile-time linker slice.
-pub async fn initialize_system() -> Result<PetalManager, ChryzantemaError> {
-    let pm = PetalManager::new();
+pub async fn initialize_system<P: AsRef<Path>>(
+    config_path: P,
+) -> Result<PetalManager, ChryzantemaError> {
+    let pm = PetalManager::new(config_path, "CHRYZANTEMA")?;
 
     for entry in PETAL_REGISTRY {
         // Instantiate the type-erased Box<dyn DynamicPetal>

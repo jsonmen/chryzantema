@@ -2,8 +2,8 @@ use crate::ContextManager;
 use crate::config;
 use crate::session::{LlamaCppContext, LlamaSession, SharedSession};
 use crate::utils;
+use chryzantema_config::ClientConfig;
 use chryzantema_error::InferenceError;
-use chryzantema_hdk::ClientConfig;
 use chryzantema_petal::Petal;
 use chryzantema_proto::ResolvedConfig;
 use chryzantema_proto::{

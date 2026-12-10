@@ -19,5 +19,4 @@ chryzantema-error = {workspace = true, features = ["chryzantema-error"]}
 tokio.workspace = true
 dashmap.workspace = true
 serde_json.workspace = true
-config.workspace = true
 tracing.workspace = true

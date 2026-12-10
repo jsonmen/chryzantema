@@ -1,5 +1,5 @@
-use crate::ClientError;
 use crate::client::Client;
+use chryzantema_error::ClientError;
 use chryzantema_types::Types;
 use serde::{Serialize, de::DeserializeOwned};
 

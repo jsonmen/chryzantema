@@ -1,15 +1,12 @@
 mod mcp_config;
 mod utils;
 use async_trait::async_trait;
-pub use mcp_config::{McpConfig, ServerEntry};
-use utils::extract_tool_text;
-pub use utils::{fetch_mcp_servers, petal_metadata_from_tools};
-
-use chryzantema_config::get_core_version;
+use chryzantema_config::CORE_VERSION;
 use chryzantema_error::ChryzantemaError;
 use chryzantema_proto::{PetalConfig, PetalMetadata, ResolvedConfig};
 use chryzantema_traits::DynamicPetal;
 use chryzantema_types::Types;
+pub use mcp_config::{McpConfig, ServerEntry};
 use rmcp::{
     ServiceExt,
     model::{
@@ -21,6 +18,8 @@ use rmcp::{
 use serde_json::{Map, Value};
 use std::sync::Arc;
 use tokio::process::Command;
+use utils::extract_tool_text;
+pub use utils::{fetch_mcp_servers, petal_metadata_from_tools};
 
 pub struct McpPetal {
     pub name: String,
@@ -56,7 +55,7 @@ impl McpPetal {
     ) -> Result<RunningService<RoleClient, ClientConfig>, ChryzantemaError> {
         let config = ClientConfig::new(
             ClientCapabilities::default(),
-            Implementation::new(name, get_core_version()?),
+            Implementation::new(name, CORE_VERSION),
         )
         .with_protocol_version(ProtocolVersion::V_2026_07_28);
 

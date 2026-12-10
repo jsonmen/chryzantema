@@ -12,6 +12,8 @@ tracing.workspace = true
 serde_json.workspace = true
 config.workspace = true
 serde.workspace = true
+async-trait.workspace = true
+time.workspace = true
 
 chryzantema-types.workspace = true
 chryzantema-sem.workspace = true

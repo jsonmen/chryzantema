@@ -27,7 +27,7 @@ pub struct Client {
     event_tx: Option<mpsc::Sender<Event>>,
     read_handle: Option<JoinHandle<Result<(), ClientError>>>,
     write_handle: Option<JoinHandle<Result<(), ClientError>>>,
-    config: ClientConfig,
+    pub config: ClientConfig,
     petals: Vec<String>,
 }
 #[derive(Debug)]
@@ -41,8 +41,14 @@ pub enum RegularOrApproval {
     Approval(u64),
 }
 impl Client {
-    pub fn new<P: AsRef<Path>>(name: &str, config_path: P) -> Result<Self, ClientError> {
+    pub fn new_with_config<P: AsRef<Path>>(
+        name: &str,
+        config_path: P,
+    ) -> Result<Self, ClientError> {
         let config = ClientConfig::from_file(config_path, &name.to_uppercase())?;
+        Self::new(name, config)
+    }
+    pub fn new(name: &str, config: ClientConfig) -> Result<Self, ClientError> {
         Ok(Self {
             name: name.to_string(),
             next_id: Arc::new(AtomicU64::new(1)),

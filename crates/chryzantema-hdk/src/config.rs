@@ -1,8 +1,8 @@
 use crate::error::ClientError;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ClientConfig {
     pub event_channel_size: usize,
@@ -10,7 +10,11 @@ pub struct ClientConfig {
     pub event_cache_size: u64,
     pub event_ttl_sec: u64,
     pub concurrent_streams: usize,
+    pub default_inference: String,
+    pub chat_manager_petal: String,
+    pub model_manager_petal: String,
 }
+
 impl ClientConfig {
     pub fn from_file<P: AsRef<Path>>(config_path: P, prefix: &str) -> Result<Self, ClientError> {
         let settings = config::Config::builder()
@@ -26,6 +30,7 @@ impl ClientConfig {
         Ok(config)
     }
 }
+
 impl Default for ClientConfig {
     fn default() -> Self {
         Self {
@@ -34,6 +39,9 @@ impl Default for ClientConfig {
             event_cache_size: 128,
             event_ttl_sec: 600,
             concurrent_streams: 5,
+            default_inference: String::from("llama-cpp"),
+            chat_manager_petal: String::from("chat_manager"),
+            model_manager_petal: String::from("model_manager"),
         }
     }
 }

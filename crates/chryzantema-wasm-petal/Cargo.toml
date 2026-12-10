@@ -8,10 +8,13 @@ edition.workspace = true
 chryzantema-config.workspace = true
 chryzantema-traits.workspace = true
 chryzantema-types.workspace = true
+chryzantema-sem.workspace = true
 chryzantema-proto = {workspace = true, features = ["petal-config", "petal-metadata"]}
 chryzantema-error = {workspace = true, features = ["chryzantema-error"]}
+chryzantema-functions.workspace = true
 
 # External third-party dependencies
+serde.workspace = true
 async-trait.workspace = true
 extism.workspace = true
 reqwest = { workspace = true, features = ["stream"] }

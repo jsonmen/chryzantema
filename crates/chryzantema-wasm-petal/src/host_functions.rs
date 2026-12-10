@@ -1,319 +1,547 @@
-use chryzantema_config::get_cache_dir;
-use chryzantema_error::{HostOperation, PetalError};
-use extism::{CurrentPlugin, UserData, Val};
-use futures_util::StreamExt;
-use std::fs::{self, File};
-use std::io::Write;
-use tokio::fs::File as AsyncFile;
-use tokio::io::AsyncWriteExt;
+use chryzantema_error::PetalError;
+use chryzantema_functions::{
+    StreamManager, delete_cache_file, delete_file, download_file, download_hf_model, execute_bash,
+    http_get, http_send, read_cache_file, read_file, request_approval, stream_init,
+    write_cache_file, write_file,
+};
+use chryzantema_types::Types;
+use extism::{CurrentPlugin, Plugin, UserData, Val};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+use tokio::runtime::Handle;
 
-pub(crate) fn download_hf_model_cb(
+static NEXT_STREAM_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Default)]
+struct InvocationState {
+    event_manager: Option<chryzantema_sem::SpecialEventManager>,
+    handle: Option<Handle>,
+    streams: HashMap<u64, StreamManager>,
+}
+
+#[derive(Clone, Default)]
+pub struct HostContext {
+    state: Arc<Mutex<InvocationState>>,
+}
+
+pub struct InvocationGuard {
+    state: Arc<Mutex<InvocationState>>,
+}
+
+impl Drop for InvocationGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.streams.clear();
+            guard.event_manager = None;
+            guard.handle = None;
+        }
+    }
+}
+
+impl HostContext {
+    pub fn new(
+        event_manager: Option<chryzantema_sem::SpecialEventManager>,
+        handle: Handle,
+    ) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(InvocationState {
+                event_manager,
+                handle: Some(handle),
+                streams: HashMap::new(),
+            })),
+        }
+    }
+
+    /// Rebinds an existing `HostContext` (e.g. held inside `UserData<HostContext>`)
+    /// for a new plugin invocation and returns a guard that cleans up on drop.
+    pub fn bind_invocation(
+        &self,
+        event_manager: Option<chryzantema_sem::SpecialEventManager>,
+        handle: Handle,
+    ) -> InvocationGuard {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.streams.clear();
+            guard.event_manager = event_manager;
+            guard.handle = Some(handle);
+        }
+        InvocationGuard {
+            state: Arc::clone(&self.state),
+        }
+    }
+
+    pub fn install_for_plugin(&self, _plugin: &mut Plugin) -> InvocationGuard {
+        InvocationGuard {
+            state: Arc::clone(&self.state),
+        }
+    }
+
+    pub fn flush_all_streams(&self) {
+        let handle_opt = self.state.lock().ok().and_then(|g| g.handle.clone());
+        let streams: Vec<(u64, StreamManager)> = self
+            .state
+            .lock()
+            .ok()
+            .map(|mut g| g.streams.drain().collect())
+            .unwrap_or_default();
+
+        if let Some(handle) = handle_opt {
+            for (_id, mut mgr) in streams {
+                let _ = handle.block_on(mgr.flush());
+            }
+        }
+    }
+
+    fn handle(&self) -> Result<Handle, PetalError> {
+        self.state
+            .lock()
+            .map_err(|_| PetalError::custom("HostContext mutex poisoned"))?
+            .handle
+            .clone()
+            .ok_or_else(|| PetalError::custom("Tokio runtime handle not initialized for host call"))
+    }
+
+    fn event_manager(&self) -> Result<chryzantema_sem::SpecialEventManager, PetalError> {
+        self.state
+            .lock()
+            .map_err(|_| PetalError::custom("HostContext mutex poisoned"))?
+            .event_manager
+            .clone()
+            .ok_or_else(|| PetalError::custom("SpecialEventManager not available in this context"))
+    }
+}
+
+fn plugin_name(plugin: &CurrentPlugin) -> String {
+    plugin
+        .manifest()
+        .config
+        .get("name")
+        .cloned()
+        .unwrap_or_else(|| plugin.id().to_string())
+}
+
+fn read_str(plugin: &mut CurrentPlugin, val: &Val, arg_name: &str) -> Result<String, PetalError> {
+    plugin.memory_get_val(val).map_err(|e| {
+        PetalError::Custom(format!(
+            "Failed to read '{}' from Wasm memory: {}",
+            arg_name, e
+        ))
+    })
+}
+fn write_str(plugin: &mut CurrentPlugin, out: &mut Val, value: String) -> Result<(), PetalError> {
+    plugin
+        .memory_set_val(out, value)
+        .map_err(|e| PetalError::Custom(format!("Failed to write string to Wasm memory: {}", e)))
+}
+
+fn extract_host_ctx(user_data: &UserData<HostContext>) -> Result<HostContext, PetalError> {
+    let guard = user_data.get().map_err(|e| {
+        PetalError::Custom(format!("Failed to access UserData<HostContext>: {}", e))
+    })?;
+    let ctx_guard = guard
+        .lock()
+        .map_err(|_| PetalError::custom("UserData<HostContext> lock poisoned"))?;
+    Ok(ctx_guard.clone())
+}
+
+// ============================================================================
+// Cache File Callbacks
+// ============================================================================
+
+pub(crate) fn read_cache_file_cb(
     plugin: &mut CurrentPlugin,
     inputs: &[Val],
     outputs: &mut [Val],
-    _user_data: UserData<()>,
+    user_data: UserData<HostContext>,
 ) -> Result<(), extism::Error> {
-    let repo_path: String = plugin
-        .memory_get_val(&inputs[0])
-        .map_err(|e| PetalError::Custom(format!("Failed to read repo_path from memory: {}", e)))?;
-    let filename: String = plugin
-        .memory_get_val(&inputs[1])
-        .map_err(|e| PetalError::Custom(format!("Failed to read filename from memory: {}", e)))?;
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let filename = read_str(plugin, &inputs[0], "filename")?;
+    let name = plugin_name(plugin);
+    let content = handle.block_on(read_cache_file(&name, &filename))?;
 
-    let url = format!(
-        "https://huggingface.co/{}/resolve/main/{}",
-        repo_path, filename
-    );
-
-    let cache_dir = get_cache_dir().map_err(|e| PetalError::HostFunction {
-        operation: HostOperation::Custom {
-            name: "get_cache_dir".to_string(),
-            source: Some(Box::new(e)),
-        },
-        message: "Failed to resolve cache directory".to_string(),
-    })?;
-
-    let local_dir = cache_dir.join("models");
-    let local_filepath = local_dir.join(&filename);
-
-    if local_filepath.exists() {
-        let path_str = local_filepath.to_string_lossy().to_string();
-        plugin
-            .memory_set_val(&mut outputs[0], path_str)
-            .map_err(|e| {
-                PetalError::Custom(format!("Failed to write path to output memory: {}", e))
-            })?;
-        return Ok(());
-    }
-
-    fs::create_dir_all(&local_dir).map_err(|e| PetalError::HostFunction {
-        operation: HostOperation::Write {
-            path: local_dir.to_string_lossy().to_string(),
-            source: Some(e),
-        },
-        message: "Failed to create models cache directory".to_string(),
-    })?;
-
-    let temp_filepath = local_dir.join(format!("{}.tmp", filename));
-
-    let handle = tokio::runtime::Handle::current();
-    handle.block_on(async {
-        let response = reqwest::get(&url)
-            .await
-            .map_err(|e| PetalError::HostFunction {
-                operation: HostOperation::Http {
-                    method: "GET".to_string(),
-                    url: url.clone(),
-                    source: Some(Box::new(e)),
-                },
-                message: "HuggingFace model download request failed".to_string(),
-            })?;
-
-        if !response.status().is_success() {
-            return Err(PetalError::HostFunction {
-                operation: HostOperation::Http {
-                    method: "GET".to_string(),
-                    url: url.clone(),
-                    source: None,
-                },
-                message: format!(
-                    "Failed to download model file. Status: {}",
-                    response.status()
-                ),
-            });
-        }
-
-        let mut file =
-            AsyncFile::create(&temp_filepath)
-                .await
-                .map_err(|e| PetalError::HostFunction {
-                    operation: HostOperation::Write {
-                        path: temp_filepath.to_string_lossy().to_string(),
-                        source: Some(e),
-                    },
-                    message: "Failed to create temporary model file".to_string(),
-                })?;
-
-        let mut stream = response.bytes_stream();
-
-        while let Some(chunk) = stream.next().await {
-            let bytes = chunk.map_err(|e| PetalError::HostFunction {
-                operation: HostOperation::Http {
-                    method: "GET".to_string(),
-                    url: url.clone(),
-                    source: Some(Box::new(e)),
-                },
-                message: "Error reading data stream chunk from HuggingFace".to_string(),
-            })?;
-
-            file.write_all(&bytes[..])
-                .await
-                .map_err(|e| PetalError::HostFunction {
-                    operation: HostOperation::Write {
-                        path: temp_filepath.to_string_lossy().to_string(),
-                        source: Some(e),
-                    },
-                    message: "Failed to write data chunk to temporary file".to_string(),
-                })?;
-        }
-
-        file.flush().await.map_err(|e| PetalError::HostFunction {
-            operation: HostOperation::Write {
-                path: temp_filepath.to_string_lossy().to_string(),
-                source: Some(e),
-            },
-            message: "Failed to flush temporary model file".to_string(),
-        })?;
-
-        Ok::<(), PetalError>(())
-    })?;
-
-    fs::rename(&temp_filepath, &local_filepath).map_err(|e| PetalError::HostFunction {
-        operation: HostOperation::Write {
-            path: local_filepath.to_string_lossy().to_string(),
-            source: Some(e),
-        },
-        message: "Failed to rename temporary file to target path".to_string(),
-    })?;
-
-    let path_str = local_filepath.to_string_lossy().to_string();
-    plugin
-        .memory_set_val(&mut outputs[0], path_str)
-        .map_err(|e| PetalError::Custom(format!("Failed to write output path to memory: {}", e)))?;
-
+    write_str(plugin, &mut outputs[0], content)?;
     Ok(())
 }
 
 pub(crate) fn write_cache_file_cb(
     plugin: &mut CurrentPlugin,
     inputs: &[Val],
-    _outputs: &mut [Val],
-    _user_data: UserData<()>,
+    outputs: &mut [Val],
+    user_data: UserData<HostContext>,
 ) -> Result<(), extism::Error> {
-    let filename: String = plugin
-        .memory_get_val(&inputs[0])
-        .map_err(|e| PetalError::Custom(format!("Failed to read filename from memory: {}", e)))?;
-    let file_content: String = plugin.memory_get_val(&inputs[1]).map_err(|e| {
-        PetalError::Custom(format!("Failed to read file content from memory: {}", e))
-    })?;
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let filename = read_str(plugin, &inputs[0], "filename")?;
+    let content = read_str(plugin, &inputs[1], "content")?;
+    let name = plugin_name(plugin);
 
-    let plugin_name = plugin
-        .manifest()
-        .config
-        .get("name")
-        .cloned()
-        .unwrap_or_else(|| plugin.id().to_string());
-
-    let cache_dir = get_cache_dir().map_err(|e| PetalError::HostFunction {
-        operation: HostOperation::Custom {
-            name: "get_cache_dir".to_string(),
-            source: Some(Box::new(e)),
-        },
-        message: "Failed to retrieve cache directory".to_string(),
-    })?;
-
-    let local_filepath = cache_dir.join(&plugin_name).join(&filename);
-
-    if let Some(parent) = local_filepath.parent() {
-        fs::create_dir_all(parent).map_err(|e| PetalError::HostFunction {
-            operation: HostOperation::Write {
-                path: parent.to_string_lossy().to_string(),
-                source: Some(e),
-            },
-            message: "Failed to create parent directory for cache file".to_string(),
-        })?;
-    }
-
-    let mut file = File::create(&local_filepath).map_err(|e| PetalError::HostFunction {
-        operation: HostOperation::Write {
-            path: local_filepath.to_string_lossy().to_string(),
-            source: Some(e),
-        },
-        message: "Failed to create cache file on disk".to_string(),
-    })?;
-
-    file.write_all(file_content.as_bytes())
-        .map_err(|e| PetalError::HostFunction {
-            operation: HostOperation::Write {
-                path: local_filepath.to_string_lossy().to_string(),
-                source: Some(e),
-            },
-            message: "Failed to write content to cache file".to_string(),
-        })?;
-
+    let saved_path = handle.block_on(write_cache_file(&name, &filename, &content))?;
+    write_str(
+        plugin,
+        &mut outputs[0],
+        saved_path.to_string_lossy().into_owned(),
+    )?;
     Ok(())
 }
 
-pub(crate) fn read_cache_file_cb(
+pub(crate) fn delete_cache_file_cb(
+    plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    _outputs: &mut [Val],
+    user_data: UserData<HostContext>,
+) -> Result<(), extism::Error> {
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let filename = read_str(plugin, &inputs[0], "filename")?;
+    let name = plugin_name(plugin);
+
+    handle.block_on(delete_cache_file(&name, &filename))?;
+    Ok(())
+}
+
+// ============================================================================
+// General Scoped File Callbacks
+// ============================================================================
+
+pub(crate) fn read_file_cb(
     plugin: &mut CurrentPlugin,
     inputs: &[Val],
     outputs: &mut [Val],
-    _user_data: UserData<()>,
+    user_data: UserData<HostContext>,
 ) -> Result<(), extism::Error> {
-    let filename: String = plugin
-        .memory_get_val(&inputs[0])
-        .map_err(|e| PetalError::Custom(format!("Failed to read filename from memory: {}", e)))?;
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let allowed_root = read_str(plugin, &inputs[0], "allowed_root")?;
+    let path = read_str(plugin, &inputs[1], "path")?;
 
-    let plugin_name = plugin
-        .manifest()
-        .config
-        .get("name")
-        .cloned()
-        .unwrap_or_else(|| plugin.id().to_string());
+    let bytes = handle.block_on(read_file(Path::new(&allowed_root), Path::new(&path)))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|e| PetalError::Custom(format!("File content is not valid UTF-8: {}", e)))?;
+    write_str(plugin, &mut outputs[0], text)?;
+    Ok(())
+}
 
-    let cache_dir = get_cache_dir().map_err(|e| PetalError::HostFunction {
-        operation: HostOperation::Custom {
-            name: "get_cache_dir".to_string(),
-            source: Some(Box::new(e)),
-        },
-        message: "Failed to retrieve cache directory".to_string(),
-    })?;
+pub(crate) fn write_file_cb(
+    plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    outputs: &mut [Val],
+    user_data: UserData<HostContext>,
+) -> Result<(), extism::Error> {
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let allowed_root = read_str(plugin, &inputs[0], "allowed_root")?;
+    let path = read_str(plugin, &inputs[1], "path")?;
+    let content = read_str(plugin, &inputs[2], "content")?;
 
-    let local_filepath = cache_dir.join(&plugin_name).join(&filename);
+    let saved_path = handle.block_on(write_file(
+        Path::new(&allowed_root),
+        Path::new(&path),
+        content.as_bytes(),
+    ))?;
+    write_str(
+        plugin,
+        &mut outputs[0],
+        saved_path.to_string_lossy().into_owned(),
+    )?;
+    Ok(())
+}
 
-    let file_content = match fs::read_to_string(&local_filepath) {
-        Ok(content) => content,
-        Err(e) => {
-            return Err(PetalError::HostFunction {
-                operation: HostOperation::Read {
-                    path: local_filepath.to_string_lossy().to_string(),
-                    source: Some(e),
-                },
-                message: "Failed to read cache file from disk".to_string(),
-            }
-            .into());
-        }
+pub(crate) fn delete_file_cb(
+    plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    _outputs: &mut [Val],
+    user_data: UserData<HostContext>,
+) -> Result<(), extism::Error> {
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let allowed_root = read_str(plugin, &inputs[0], "allowed_root")?;
+    let path = read_str(plugin, &inputs[1], "path")?;
+
+    handle.block_on(delete_file(Path::new(&allowed_root), Path::new(&path)))?;
+    Ok(())
+}
+
+// ============================================================================
+// Download Callbacks
+// ============================================================================
+
+pub(crate) fn download_hf_model_cb(
+    plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    outputs: &mut [Val],
+    user_data: UserData<HostContext>,
+) -> Result<(), extism::Error> {
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let repo_path = read_str(plugin, &inputs[0], "repo_path")?;
+    let filename = read_str(plugin, &inputs[1], "filename")?;
+
+    let path = handle.block_on(download_hf_model(&repo_path, &filename))?;
+    write_str(plugin, &mut outputs[0], path.to_string_lossy().into_owned())?;
+    Ok(())
+}
+
+pub(crate) fn download_file_cb(
+    plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    outputs: &mut [Val],
+    user_data: UserData<HostContext>,
+) -> Result<(), extism::Error> {
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let url = read_str(plugin, &inputs[0], "url")?;
+    let allowed_root = read_str(plugin, &inputs[1], "allowed_root")?;
+    let dest_path = read_str(plugin, &inputs[2], "dest_path")?;
+    let overwrite = inputs[3].unwrap_i32() != 0;
+
+    let path = handle.block_on(download_file(
+        &url,
+        Path::new(&allowed_root),
+        Path::new(&dest_path),
+        overwrite,
+    ))?;
+    write_str(plugin, &mut outputs[0], path.to_string_lossy().into_owned())?;
+    Ok(())
+}
+
+// ============================================================================
+// HTTP Callbacks
+// ============================================================================
+
+#[derive(Serialize)]
+struct SerializedHttpResponse {
+    status: u16,
+    body: String,
+}
+
+pub(crate) fn http_get_cb(
+    plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    outputs: &mut [Val],
+    user_data: UserData<HostContext>,
+) -> Result<(), extism::Error> {
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let url = read_str(plugin, &inputs[0], "url")?;
+
+    let body = handle.block_on(http_get(&url))?;
+    write_str(plugin, &mut outputs[0], body)?;
+    Ok(())
+}
+
+pub(crate) fn http_send_cb(
+    plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    outputs: &mut [Val],
+    user_data: UserData<HostContext>,
+) -> Result<(), extism::Error> {
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let method = read_str(plugin, &inputs[0], "method")?;
+    let url = read_str(plugin, &inputs[1], "url")?;
+    let headers_raw = read_str(plugin, &inputs[2], "headers")?;
+    let body_raw = read_str(plugin, &inputs[3], "body")?;
+
+    let headers: Option<HashMap<String, String>> = if headers_raw.trim().is_empty() {
+        None
+    } else {
+        Some(
+            serde_json::from_str(&headers_raw)
+                .map_err(|e| PetalError::Custom(format!("Invalid headers JSON: {}", e)))?,
+        )
     };
 
-    plugin
-        .memory_set_val(&mut outputs[0], file_content)
-        .map_err(|e| {
-            PetalError::Custom(format!(
-                "Failed to write file content to output memory: {}",
-                e
-            ))
-        })?;
+    let body = if body_raw.is_empty() {
+        None
+    } else {
+        Some(body_raw)
+    };
 
+    let resp = handle.block_on(http_send(&method, &url, headers, body))?;
+    let encoded = serde_json::to_string(&SerializedHttpResponse {
+        status: resp.status,
+        body: resp.body,
+    })
+    .map_err(|e| PetalError::Custom(format!("Failed to serialize HTTP response: {}", e)))?;
+
+    write_str(plugin, &mut outputs[0], encoded)?;
     Ok(())
 }
 
-pub(crate) fn http_request_cb(
+// ============================================================================
+// Bash Execution Callback
+// ============================================================================
+
+#[derive(Serialize)]
+struct SerializedCommandOutput {
+    exit_code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+pub(crate) fn execute_bash_cb(
     plugin: &mut CurrentPlugin,
     inputs: &[Val],
     outputs: &mut [Val],
-    _user_data: UserData<()>,
+    user_data: UserData<HostContext>,
 ) -> Result<(), extism::Error> {
-    let url: String = plugin
-        .memory_get_val(&inputs[0])
-        .map_err(|e| PetalError::Custom(format!("Failed to read URL from memory: {}", e)))?;
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let command = read_str(plugin, &inputs[0], "command")?;
+    let working_dir_raw = read_str(plugin, &inputs[1], "working_dir")?;
 
-    let handle = tokio::runtime::Handle::current();
-    let response_body = handle.block_on(async {
-        let response = reqwest::get(&url)
+    let working_dir = if working_dir_raw.trim().is_empty() {
+        None
+    } else {
+        Some(Path::new(&working_dir_raw).to_path_buf())
+    };
+
+    let out = handle.block_on(execute_bash(&command, working_dir.as_deref()))?;
+    let encoded = serde_json::to_string(&SerializedCommandOutput {
+        exit_code: out.exit_code,
+        stdout: out.stdout,
+        stderr: out.stderr,
+    })
+    .map_err(|e| PetalError::Custom(format!("Failed to serialize command output: {}", e)))?;
+    write_str(plugin, &mut outputs[0], encoded)?;
+    Ok(())
+}
+
+// ============================================================================
+// Approval & Stream Callbacks (Bridged from task_local SpecialEventManager)
+// ============================================================================
+
+pub(crate) fn request_approval_cb(
+    plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    outputs: &mut [Val],
+    user_data: UserData<HostContext>,
+) -> Result<(), extism::Error> {
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let manager = ctx.event_manager()?;
+    let message = read_str(plugin, &inputs[0], "message")?;
+
+    // Re-enter the task_local scope on the blocking thread so chryzantema_functions::request_approval
+    // finds SpecialEventManager::current() cleanly.
+    let approved = handle.block_on(async move {
+        chryzantema_sem::SPECIAL_EVENT_MANAGER
+            .scope(manager, request_approval(message))
             .await
-            .map_err(|e| PetalError::HostFunction {
-                operation: HostOperation::Http {
-                    method: "GET".to_string(),
-                    url: url.clone(),
-                    source: Some(Box::new(e)),
-                },
-                message: "HTTP GET request failed".to_string(),
-            })?;
-
-        if !response.status().is_success() {
-            return Err(PetalError::HostFunction {
-                operation: HostOperation::Http {
-                    method: "GET".to_string(),
-                    url: url.clone(),
-                    source: None,
-                },
-                message: format!("HTTP request returned error status: {}", response.status()),
-            });
-        }
-
-        let body = response
-            .text()
-            .await
-            .map_err(|e| PetalError::HostFunction {
-                operation: HostOperation::Http {
-                    method: "GET".to_string(),
-                    url: url.clone(),
-                    source: Some(Box::new(e)),
-                },
-                message: "Failed to decode HTTP response body as text".to_string(),
-            })?;
-
-        Ok::<String, PetalError>(body)
     })?;
 
-    plugin
-        .memory_set_val(&mut outputs[0], response_body)
-        .map_err(|e| {
-            PetalError::Custom(format!(
-                "Failed to write response body to output memory: {}",
-                e
-            ))
-        })?;
-
+    outputs[0] = Val::I32(if approved { 1 } else { 0 });
     Ok(())
+}
+
+pub(crate) fn stream_init_cb(
+    _plugin: &mut CurrentPlugin,
+    _inputs: &[Val],
+    outputs: &mut [Val],
+    user_data: UserData<HostContext>,
+) -> Result<(), extism::Error> {
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let manager = ctx.event_manager()?;
+
+    let stream_mgr = handle.block_on(async move {
+        chryzantema_sem::SPECIAL_EVENT_MANAGER
+            .scope(manager, stream_init())
+            .await
+    })?;
+
+    let stream_id = NEXT_STREAM_ID.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut guard = ctx
+            .state
+            .lock()
+            .map_err(|_| PetalError::custom("HostContext mutex poisoned"))?;
+        guard.streams.insert(stream_id, stream_mgr);
+    }
+
+    outputs[0] = Val::I64(stream_id as i64);
+    Ok(())
+}
+
+pub(crate) fn stream_send_cb(
+    plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    _outputs: &mut [Val],
+    user_data: UserData<HostContext>,
+) -> Result<(), extism::Error> {
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let stream_id = inputs[0].unwrap_i64() as u64;
+    let payload_json = read_str(plugin, &inputs[1], "payload")?;
+
+    let value: Types = serde_json::from_str(&payload_json).map_err(|e| {
+        PetalError::Custom(format!("Failed to deserialize stream Types payload: {}", e))
+    })?;
+
+    let mut stream_mgr = {
+        let mut guard = ctx
+            .state
+            .lock()
+            .map_err(|_| PetalError::custom("HostContext mutex poisoned"))?;
+        guard.streams.remove(&stream_id).ok_or_else(|| {
+            PetalError::custom(format!("Unknown or closed stream_id {}", stream_id))
+        })?
+    };
+
+    let send_res = handle.block_on(async move {
+        let res = stream_mgr.send(value).await;
+        (res, stream_mgr)
+    });
+
+    // Put StreamManager back unless sending failed fatally
+    match send_res {
+        (Ok(()), mgr) => {
+            if let Ok(mut guard) = ctx.state.lock() {
+                guard.streams.insert(stream_id, mgr);
+            }
+            Ok(())
+        }
+        (Err(e), _mgr) => Err(e.into()),
+    }
+}
+
+pub(crate) fn stream_flush_cb(
+    _plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    _outputs: &mut [Val],
+    user_data: UserData<HostContext>,
+) -> Result<(), extism::Error> {
+    let ctx = extract_host_ctx(&user_data)?;
+    let handle = ctx.handle()?;
+    let stream_id = inputs[0].unwrap_i64() as u64;
+
+    let mut stream_mgr = {
+        let mut guard = ctx
+            .state
+            .lock()
+            .map_err(|_| PetalError::custom("HostContext mutex poisoned"))?;
+        guard.streams.remove(&stream_id).ok_or_else(|| {
+            PetalError::custom(format!("Unknown or closed stream_id {}", stream_id))
+        })?
+    };
+
+    let flush_res = handle.block_on(async move {
+        let res = stream_mgr.flush().await;
+        (res, stream_mgr)
+    });
+
+    match flush_res {
+        (Ok(()), mgr) => {
+            if let Ok(mut guard) = ctx.state.lock() {
+                guard.streams.insert(stream_id, mgr);
+            }
+            Ok(())
+        }
+        (Err(e), _mgr) => Err(e.into()),
+    }
 }

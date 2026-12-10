@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 #[host_fn]
 extern "ExtismHost" {
     fn read_cache_file(filename: String) -> String;
-    fn write_cache_file(filename: String, file_content: String);
+    fn write_cache_file(filename: String, file_content: String) -> String;
 }
 
 const CHATS_FILE: &str = "chats.json";
@@ -26,7 +26,9 @@ fn load_chats_map() -> Result<BTreeMap<String, ChatMetadata>, extism_pdk::Error>
 fn save_chats_map(chats: &BTreeMap<String, ChatMetadata>) -> Result<(), extism_pdk::Error> {
     let updated_file_content =
         serde_json::to_string_pretty(chats).map_err(|e| PetalError::json_ser(chats, e))?;
-    unsafe { write_cache_file(CHATS_FILE.to_string(), updated_file_content)? };
+    unsafe {
+        let _ = write_cache_file(CHATS_FILE.to_string(), updated_file_content)?;
+    };
     Ok(())
 }
 

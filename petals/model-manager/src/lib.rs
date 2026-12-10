@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 extern "ExtismHost" {
     fn download_hf_model(repo_path: String, filename: String) -> String;
     fn read_cache_file(filename: String) -> String;
-    fn write_cache_file(filename: String, file_content: String);
+    fn write_cache_file(filename: String, file_content: String) -> String;
 }
 
 const MODELS_FILE: &str = "models.json";
@@ -66,7 +66,9 @@ pub fn add_model(payload: Types) -> FnResult<Types> {
         .map_err(|e| PetalError::json_ser(&current_models, e))?;
 
     // --- 5. Delegate the updated save to the Host ---
-    unsafe { write_cache_file(MODELS_FILE.to_string(), updated_file_content)? }
+    unsafe {
+        let _ = write_cache_file(MODELS_FILE.to_string(), updated_file_content)?;
+    }
 
     Ok(Types::Success)
 }

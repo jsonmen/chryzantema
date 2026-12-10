@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 #[host_fn]
 extern "ExtismHost" {
     // Returns the raw HTML string response from the host
-    fn http_request(url: String) -> String;
+    fn http_get(url: String) -> String;
 }
 
 #[derive(Serialize, Deserialize)]
@@ -36,7 +36,7 @@ pub fn fetch_page(payload: Types) -> FnResult<Types> {
     }
 
     // 1. Call the host's HTTP request function to get raw HTML
-    let raw_html = unsafe { http_request(fetch_payload.url.clone())? };
+    let raw_html = unsafe { http_get(fetch_payload.url.clone())? };
 
     // 2. Convert HTML to clean Markdown using html2text
     let max_width = 100_000;

@@ -1,0 +1,17 @@
+[package]
+name = "special-event-w"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Internal workspace dependencies
+chryzantema-types.workspace = true
+chryzantema-proto = { workspace = true, features = ["petal-config"] }
+
+# External third-party dependencies
+extism-pdk.workspace = true
+serde.workspace = true
+serde_json.workspace = true

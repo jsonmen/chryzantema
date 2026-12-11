@@ -64,6 +64,13 @@ fn build_cli() -> Command {
                         .help("Payload type for debugging: auto | trigger | success | error"),
                 )
                 .arg(
+                    Arg::new("stream")
+                        .short('s')
+                        .long("stream")
+                        .action(ArgAction::SetTrue)
+                        .help("Print stream items one by one as they arrive instead of collecting into a Vec"),
+                )
+                .arg(
                     Arg::new("auto_approve")
                         .long("auto-approve")
                         .action(ArgAction::SetTrue)
@@ -133,6 +140,7 @@ async fn handle_send(sub_m: &ArgMatches, client: &Client) -> anyhow::Result<()> 
     let event_name = sub_m.get_one::<String>("event_name").unwrap().as_str();
     let payload_type = sub_m.get_one::<String>("type").unwrap().as_str();
     let payload_raw = sub_m.get_one::<String>("payload").map(String::as_str);
+    let stream_live = sub_m.get_flag("stream");
     let auto_approve = sub_m.get_flag("auto_approve");
 
     let payload = build_payload(payload_type, payload_raw)?;
@@ -141,6 +149,7 @@ async fn handle_send(sub_m: &ArgMatches, client: &Client) -> anyhow::Result<()> 
         petal = petal_name,
         event = event_name,
         payload_type = payload_type,
+        stream_live = stream_live,
         "Sending event via Client"
     );
 
@@ -173,11 +182,23 @@ async fn handle_send(sub_m: &ArgMatches, client: &Client) -> anyhow::Result<()> 
                 client.respond_approval(id, approved).await?;
             }
             ReceivedEvent::Stream(stream_id) => {
-                tracing::info!(stream_id, "Collecting stream items into Vec");
-                let items: Vec<Types> = client.collect_stream_vec(stream_id).await?;
-                println!("  Stream #{stream_id} ({} items):", items.len());
-                for (idx, item) in items.iter().enumerate() {
-                    print_types_payload(&format!("Item[{idx}]"), item)?;
+                if stream_live {
+                    tracing::info!(stream_id, "Streaming items item-by-item");
+                    let mut rx = client.collect_stream(stream_id).await?;
+                    println!("  Stream #{stream_id} (live):");
+                    let mut idx = 0usize;
+                    while let Some(item) = rx.recv().await {
+                        print_types_payload(&format!("Chunk[{idx}]"), &item)?;
+                        idx += 1;
+                    }
+                    println!("  Stream #{stream_id} finished ({idx} chunks).");
+                } else {
+                    tracing::info!(stream_id, "Collecting stream items into Vec");
+                    let items: Vec<Types> = client.collect_stream_vec(stream_id).await?;
+                    println!("  Stream #{stream_id} ({} items):", items.len());
+                    for (idx, item) in items.iter().enumerate() {
+                        print_types_payload(&format!("Item[{idx}]"), item)?;
+                    }
                 }
                 break;
             }
@@ -195,7 +216,7 @@ async fn run_repl(client: &Client) -> anyhow::Result<()> {
     println!("  send <petal> <event> --type trigger");
     println!("  send <petal> <event> --type success");
     println!("  send <petal> <event> --type error \"simulated failure\"");
-    println!("  send <petal> <event> \"@user: hello\"");
+    println!("  send <petal> <event> --stream \"@user: hello\"");
     println!("Type 'exit' or 'quit' to leave. (Tracing logs are emitted to stderr)");
 
     loop {
@@ -233,7 +254,7 @@ async fn run_repl(client: &Client) -> anyhow::Result<()> {
                         }
                         _ => {
                             println!(
-                                "Usage: send <petal> <event> [payload] [--type auto|trigger|success|error]"
+                                "Usage: send <petal> <event> [payload] [--type auto|trigger|success|error] [--stream]"
                             );
                         }
                     },

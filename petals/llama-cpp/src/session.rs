@@ -139,7 +139,8 @@ impl LlamaSession {
             }
 
             let prompt = context_manager.add_chat_message(role, message)?;
-            let tokens = vocab.tokenize(prompt.as_bytes(), true, true);
+            tracing::info!(prompt = ?prompt, "in prompt");
+            let tokens = vocab.tokenize(prompt.as_bytes(), false, true);
 
             if tokens.is_empty() {
                 return Ok(String::new());
@@ -200,12 +201,23 @@ impl LlamaSession {
                         last_tool_call_end += tool_call_end;
                         continue;
                     }
+                    let mut tail = String::with_capacity(4);
+                    let _ = decoder.decode_to_string(&[], &mut tail, true);
+                    response_text.push_str(&tail);
                     break;
                 }
                 let vocab = model.vocab();
+
                 let output_bytes = vocab.token_to_piece(next_token, true, None);
-                let mut output_piece = String::new();
-                let _ = decoder.decode_to_string(&output_bytes, &mut output_piece, false);
+                let max_len = decoder
+                    .max_utf8_buffer_length(output_bytes.len())
+                    .unwrap_or(output_bytes.len() * 3);
+                let mut output_piece = String::with_capacity(max_len);
+
+                let (result, _read, _had_errors) =
+                    decoder.decode_to_string(&output_bytes, &mut output_piece, false);
+
+                tracing::info!(output_bytes = ?output_bytes, out_word = ?output_piece, "out word");
                 response_text.push_str(&output_piece);
 
                 batch.clear();

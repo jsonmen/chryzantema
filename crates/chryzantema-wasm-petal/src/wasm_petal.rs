@@ -218,6 +218,7 @@ impl WasmPetal {
         let runtime_handle = tokio::runtime::Handle::current();
 
         let compiled = Arc::clone(&self.compiled);
+        let host_ctx = self.host_ctx.clone();
         let petal_name = self.name.clone();
         let op_string = op_name.to_string();
 
@@ -230,13 +231,13 @@ impl WasmPetal {
                     .map_err(|e| ChryzantemaError::wasm_petal_creation(&petal_name, e))?
             };
 
-            // Attach the event manager & runtime handle for this invocation
-            let host_ctx = HostContext::new(event_manager.clone(), runtime_handle);
-            let _guard = host_ctx.install_for_plugin(&mut plugin);
+            // Bind event_manager and runtime_handle into the shared HostContext
+            // referenced by UserData<HostContext> inside the registered host functions.
+            let _invocation_guard = host_ctx.bind_invocation(event_manager, runtime_handle);
 
             let result = f(&mut plugin);
 
-            // Flush any remaining streams if the plugin didn't explicitly flush before exiting
+            // Flush any remaining streams if the plugin didn't explicitly flush before exiting.
             host_ctx.flush_all_streams();
 
             drop(plugin);

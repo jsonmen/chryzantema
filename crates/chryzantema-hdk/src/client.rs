@@ -309,16 +309,23 @@ impl Client {
     ) -> Result<(), ClientError> {
         let tx = self.event_tx.as_ref().ok_or(ClientError::NotConnected)?;
         let payload = if decision {
-            Types::Success
+            SpecialEventPayload::Approval {
+                action: ApprovalAction::Yes,
+                message: None,
+            }
         } else {
-            Types::Error(String::from("Approval request was rejected"))
+            SpecialEventPayload::Approval {
+                action: ApprovalAction::No,
+                message: None,
+            }
         };
         let event = Event {
             id: approval_id,
             petal_name: String::from("chryzantema-core"),
             event_name: String::from("approval_event"),
             is_special: true,
-            payload,
+            // Safe because variants are pre defined
+            payload: Types::Value(serde_json::to_value(payload).unwrap()),
         };
         tx.send(event)
             .await

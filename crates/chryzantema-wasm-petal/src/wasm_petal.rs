@@ -116,7 +116,7 @@ impl WasmPetal {
             Function::new(
                 "request_approval",
                 vec![ValType::I64],
-                vec![ValType::I32],
+                vec![ValType::I64],
                 ctx.clone(),
                 request_approval_cb,
             ),

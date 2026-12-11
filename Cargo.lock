@@ -3393,6 +3393,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "special-event-w"
+version = "0.4.0"
+dependencies = [
+ "chryzantema-proto",
+ "chryzantema-types",
+ "extism-pdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

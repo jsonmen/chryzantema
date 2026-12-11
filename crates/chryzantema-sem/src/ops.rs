@@ -12,7 +12,6 @@ pub async fn request_approval(message: impl Into<String>) -> Result<bool, PetalE
     let response = approval_rx.await.map_err(|_| {
         PetalError::custom("Client disconnected before providing an approval response")
     })?;
-
     match response {
         Types::Success => Ok(true),
         Types::Error(_) => Ok(false),

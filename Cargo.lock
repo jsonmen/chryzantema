@@ -342,6 +342,7 @@ dependencies = [
  "anyhow",
  "chryzantema-config",
  "chryzantema-core",
+ "chryzantema-hdk",
  "chryzantema-pm",
  "chryzantema-proto",
  "chryzantema-types",

@@ -427,20 +427,19 @@ pub(crate) fn request_approval_cb(
     let manager = ctx.event_manager()?;
     let message = read_str(plugin, &inputs[0], "message")?;
 
-    // Re-enter the task_local scope on the blocking thread so chryzantema_functions::request_approval
-    // finds SpecialEventManager::current() cleanly.
     let approved = handle.block_on(async move {
         chryzantema_sem::SPECIAL_EVENT_MANAGER
             .scope(manager, request_approval(message))
             .await
     })?;
 
-    outputs[0] = Val::I32(if approved { 1 } else { 0 });
+    let status = if approved { "y" } else { "n" };
+    write_str(plugin, &mut outputs[0], status.to_string())?;
     Ok(())
 }
 
 pub(crate) fn stream_init_cb(
-    _plugin: &mut CurrentPlugin,
+    plugin: &mut CurrentPlugin,
     _inputs: &[Val],
     outputs: &mut [Val],
     user_data: UserData<HostContext>,
@@ -464,7 +463,7 @@ pub(crate) fn stream_init_cb(
         guard.streams.insert(stream_id, stream_mgr);
     }
 
-    outputs[0] = Val::I64(stream_id as i64);
+    write_str(plugin, &mut outputs[0], stream_id.to_string())?;
     Ok(())
 }
 
@@ -476,7 +475,10 @@ pub(crate) fn stream_send_cb(
 ) -> Result<(), extism::Error> {
     let ctx = extract_host_ctx(&user_data)?;
     let handle = ctx.handle()?;
-    let stream_id = inputs[0].unwrap_i64() as u64;
+    let stream_id_str = read_str(plugin, &inputs[0], "stream_id")?;
+    let stream_id: u64 = stream_id_str
+        .parse()
+        .map_err(|e| PetalError::Custom(format!("Invalid stream_id '{}': {}", stream_id_str, e)))?;
     let payload_json = read_str(plugin, &inputs[1], "payload")?;
 
     let value: Types = serde_json::from_str(&payload_json).map_err(|e| {
@@ -498,7 +500,6 @@ pub(crate) fn stream_send_cb(
         (res, stream_mgr)
     });
 
-    // Put StreamManager back unless sending failed fatally
     match send_res {
         (Ok(()), mgr) => {
             if let Ok(mut guard) = ctx.state.lock() {
@@ -511,14 +512,17 @@ pub(crate) fn stream_send_cb(
 }
 
 pub(crate) fn stream_flush_cb(
-    _plugin: &mut CurrentPlugin,
+    plugin: &mut CurrentPlugin,
     inputs: &[Val],
     _outputs: &mut [Val],
     user_data: UserData<HostContext>,
 ) -> Result<(), extism::Error> {
     let ctx = extract_host_ctx(&user_data)?;
     let handle = ctx.handle()?;
-    let stream_id = inputs[0].unwrap_i64() as u64;
+    let stream_id_str = read_str(plugin, &inputs[0], "stream_id")?;
+    let stream_id: u64 = stream_id_str
+        .parse()
+        .map_err(|e| PetalError::Custom(format!("Invalid stream_id '{}': {}", stream_id_str, e)))?;
 
     let mut stream_mgr = {
         let mut guard = ctx

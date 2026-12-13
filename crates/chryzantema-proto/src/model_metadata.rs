@@ -244,12 +244,25 @@ pub struct ModelContext {
 // 3. Model Meta & Provider Configurations
 // ============================================================================
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct OpenRouterParameters {
-    pub api_key: String,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenAiModelParameters {
     pub model: String,
-    pub site_url: Option<String>,
-    pub site_title: Option<String>,
+    #[serde(default = "default_base_url")]
+    pub base_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
+    #[serde(default = "default_timeout_secs")]
+    pub timeout_secs: u64,
+}
+
+fn default_base_url() -> String {
+    "https://api.openai.com/v1".to_string()
+}
+
+fn default_timeout_secs() -> u64 {
+    120
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -266,9 +279,9 @@ pub enum ModelParameters {
         #[serde(flatten)]
         params: LlamaParameters,
     },
-    OpenRouter {
+    OpenAiApi {
         #[serde(flatten)]
-        params: OpenRouterParameters,
+        params: OpenAiModelParameters,
     },
 }
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -544,18 +557,19 @@ mod tests {
 
     #[test]
     fn openrouter_params_round_trip() {
-        let original = OpenRouterParameters {
-            api_key: "sk-test".into(),
-            model: "openai/gpt-4".into(),
-            site_url: Some("https://example.com".into()),
-            site_title: None,
+        let original = OpenAiModelParameters {
+            model: "gpt-4".into(),
+            base_url: "api.openai.com/v1".into(),
+            temperature: None,
+            max_tokens: None,
+            timeout_secs: 1000,
         };
         let json = serde_json::to_string(&original).unwrap();
-        let back: OpenRouterParameters = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.api_key, original.api_key);
+        let back: OpenAiModelParameters = serde_json::from_str(&json).unwrap();
         assert_eq!(back.model, original.model);
-        assert_eq!(back.site_url, original.site_url);
-        assert_eq!(back.site_title, original.site_title);
+        assert_eq!(back.base_url, original.base_url);
+        assert_eq!(back.temperature, original.temperature);
+        assert_eq!(back.timeout_secs, original.timeout_secs);
     }
 
     // ------------------------------------------------------------------
@@ -601,13 +615,14 @@ mod tests {
     #[test]
     fn model_meta_openrouter() {
         // `site_url` / `site_title` are `Option` and may be omitted.
-        let json = r#"{"type":"OpenRouter","api_key":"k","model":"m"}"#;
+        let json = r#"{"type":"OpenRouter","base_url":"k","model":"m", "timeout": 1000}"#;
         match serde_json::from_str::<ModelParameters>(json).unwrap() {
-            ModelParameters::OpenRouter { params } => {
-                assert_eq!(params.api_key, "k");
+            ModelParameters::OpenAiApi { params } => {
+                assert_eq!(params.base_url, "k");
                 assert_eq!(params.model, "m");
-                assert!(params.site_url.is_none());
-                assert!(params.site_title.is_none());
+                assert!(params.temperature.is_none());
+                assert!(params.max_tokens.is_none());
+                assert_eq!(params.timeout_secs, 1000);
             }
             other => panic!("expected OpenRouter, got {other:?}"),
         }
@@ -652,12 +667,13 @@ mod tests {
                 path: "/models/x.gguf".into(),
                 params: LlamaParameters::default(),
             },
-            ModelParameters::OpenRouter {
-                params: OpenRouterParameters {
-                    api_key: "k".into(),
+            ModelParameters::OpenAiApi {
+                params: OpenAiModelParameters {
+                    base_url: "k".into(),
                     model: "m".into(),
-                    site_url: None,
-                    site_title: Some("t".into()),
+                    temperature: None,
+                    max_tokens: Some(100),
+                    timeout_secs: 100,
                 },
             },
         ];

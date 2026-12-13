@@ -34,7 +34,7 @@ pub use event::Event;
 #[cfg(feature = "model-metadata")]
 pub use model_metadata::{
     LlamaParameters, ModelContext, ModelEntry, ModelMetadata, ModelParameters,
-    OpenRouterParameters, ToolCallFormat, ToolCallKind,
+    OpenAiModelParameters, ToolCallFormat, ToolCallKind,
 };
 
 #[cfg(feature = "petal-config")]

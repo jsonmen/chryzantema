@@ -37,6 +37,7 @@ chryzantema-functions = { path = "crates/chryzantema-functions", version = "0.4.
 chryzantema-hdk = { path = "crates/chryzantema-hdk", version = "0.4.0" }
 chryzantema-mcp-petal = { path = "crates/chryzantema-mcp-petal", version = "0.4.0" }
 llama-cpp = { path = "petals/llama-cpp", version = "0.4.0" }
+openai-api = { path = "petals/openai-api", version = "0.4.0" }
 
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154" }

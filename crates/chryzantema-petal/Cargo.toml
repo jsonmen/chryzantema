@@ -3,6 +3,9 @@ name = "chryzantema-petal"
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 # Internal workspace dependencies
 chryzantema-types.workspace = true

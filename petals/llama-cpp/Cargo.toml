@@ -3,6 +3,9 @@ name = "llama-cpp"
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 # Internal workspace dependencies
 chryzantema-proto = { workspace = true, features = ["chat-metadata", "model-metadata", "petal-config", "petal-metadata", "prompt"] }

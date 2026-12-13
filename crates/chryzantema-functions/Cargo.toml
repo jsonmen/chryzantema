@@ -3,6 +3,9 @@ name = "chryzantema-functions"
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 chryzantema-config.workspace = true
 chryzantema-error.workspace = true

@@ -3,6 +3,10 @@ name = "chryzantema"
 version.workspace = true
 edition.workspace = true
 
+[features]
+openai-inference = ["dep:openai-api"]
+llama-cpp-inference = ["dep:llama-cpp"]
+
 [dependencies]
 # Internal workspace crates
 chryzantema-core.workspace = true
@@ -23,4 +27,5 @@ shell-words.workspace = true
 tracing-subscriber.workspace = true
 
 # Sub-workspace / Petals crate
-llama-cpp.workspace = true
+llama-cpp = { workspace = true, optional = true }
+openai-api = { workspace = true, optional = true }

@@ -3,6 +3,9 @@ name = "chryzantema-types"
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 extism-pdk.workspace = true
 serde.workspace = true

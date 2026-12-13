@@ -9,6 +9,15 @@ inherits = "release"
 lto = "fat"
 codegen-units = 1
 
+[workspace.lints.rust]
+unexpected_cfgs = {
+  level = "warn",
+  check-cfg = [
+    "cfg(llama_cpp)",
+    "cfg(openai_api)",
+  ],
+}
+
 [workspace]
 members = ["crates/chryzantema", "crates/chryzantema-config",
     "crates/chryzantema-core", "crates/chryzantema-error", "crates/chryzantema-sem", "crates/chryzantema-petal", 

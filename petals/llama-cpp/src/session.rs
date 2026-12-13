@@ -214,7 +214,7 @@ impl LlamaSession {
                     .unwrap_or(output_bytes.len() * 3);
                 let mut output_piece = String::with_capacity(max_len);
 
-                let (result, _read, _had_errors) =
+                let (_result, _read, _had_errors) =
                     decoder.decode_to_string(&output_bytes, &mut output_piece, false);
 
                 tracing::info!(output_bytes = ?output_bytes, out_word = ?output_piece, "out word");

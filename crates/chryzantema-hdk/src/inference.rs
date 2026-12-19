@@ -4,16 +4,12 @@ use crate::utils::{
 };
 use async_trait::async_trait;
 use chryzantema_error::ClientError;
-use chryzantema_proto::{ChatMessage, ChatMetadata, ModelContext, ModelMetadata, Prompt};
+use chryzantema_proto::{
+    ChatMessage, ChatMetadata, ModelContext, ModelMetadata, Prompt, ToolSettings,
+};
 use chryzantema_types::Types;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use std::time::Duration;
-
-/// Response payload returned by `model_load` (registered session name).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ModelSessionLoadResult {
-    pub session_name: String,
-}
 
 /// Optional execution controls for `ask_with_options`.
 #[derive(Debug, Clone, Default)]
@@ -72,10 +68,7 @@ pub trait InferenceExt {
     // -------------------------------------------------------------------------
 
     /// Loads a model, creates an initial context session, registers it, and marks it active.
-    async fn model_load(
-        &self,
-        metadata: ModelMetadata,
-    ) -> Result<ModelSessionLoadResult, ClientError>;
+    async fn model_load(&self, metadata: ModelMetadata) -> Result<String, ClientError>;
 
     /// Unloads a loaded model session by its registered session name.
     async fn model_unload(&self, model_name: impl Into<String> + Send) -> Result<(), ClientError>;
@@ -95,11 +88,12 @@ pub trait InferenceExt {
     // -------------------------------------------------------------------------
 
     /// Creates a new isolated context session inside the active model session.
-    async fn context_create(&self, context: ModelContext) -> Result<String, ClientError>;
-
+    async fn context_create(&self, context: Option<ModelContext>) -> Result<String, ClientError>;
     /// Creates a new context session and immediately sets it as the active context.
-    async fn context_create_and_switch(&self, context: ModelContext)
-    -> Result<String, ClientError>;
+    async fn context_create_and_switch(
+        &self,
+        context: Option<ModelContext>,
+    ) -> Result<String, ClientError>;
 
     /// Switches the active context session within the active model session.
     async fn context_switch(
@@ -123,16 +117,14 @@ pub trait InferenceExt {
     // Dev Kit Helpers
     // -------------------------------------------------------------------------
 
-    /// Helper to build a `ModelContext` with optional tool allow/block lists.
+    /// Helper to build a `ModelContext` with tool settings.
     fn build_model_context(
         system_prompt: impl Into<String>,
-        tool_allowlist: Option<Vec<String>>,
-        tool_blocklist: Option<Vec<String>>,
+        tool_settings: ToolSettings,
     ) -> ModelContext {
         ModelContext {
             system_prompt: system_prompt.into(),
-            tool_allowlist,
-            tool_blocklist,
+            tool_settings,
         }
     }
 
@@ -228,8 +220,7 @@ impl InferenceExt for Client {
             &self.config.default_inference,
             "chat_history_get",
             Types::Trigger,
-            "Types::Value(Vec<ChatMessage>,
-        )",
+            "Types::Value(Vec<ChatMessage>)",
         )
         .await
     }
@@ -255,10 +246,7 @@ impl InferenceExt for Client {
         .await
     }
 
-    async fn model_load(
-        &self,
-        metadata: ModelMetadata,
-    ) -> Result<ModelSessionLoadResult, ClientError> {
+    async fn model_load(&self, metadata: ModelMetadata) -> Result<String, ClientError> {
         let payload = to_value_payload(&metadata)?;
         let session_name: String = call_petal_expect_value(
             self,
@@ -268,7 +256,7 @@ impl InferenceExt for Client {
             "Types::Value(String)",
         )
         .await?;
-        Ok(ModelSessionLoadResult { session_name })
+        Ok(session_name)
     }
 
     async fn model_unload(&self, model_name: impl Into<String> + Send) -> Result<(), ClientError> {
@@ -288,8 +276,7 @@ impl InferenceExt for Client {
             &self.config.default_inference,
             "model_list",
             Types::Trigger,
-            "Types::Value(Vec<String>,
-        )",
+            "Types::Value(Vec<String>)",
         )
         .await
     }
@@ -314,37 +301,40 @@ impl InferenceExt for Client {
             &self.config.default_inference,
             "model_active_get",
             Types::Trigger,
-            "Types::Value(String | null,
-        )",
+            "Types::Value(String | null)",
         )
         .await
     }
 
-    async fn context_create(&self, context: ModelContext) -> Result<String, ClientError> {
-        let payload = to_value_payload(&context)?;
+    async fn context_create(&self, context: Option<ModelContext>) -> Result<String, ClientError> {
+        let payload = match context {
+            Some(ctx) => to_value_payload(&ctx)?,
+            None => Types::Value(serde_json::Value::Null),
+        };
         call_petal_expect_value::<String>(
             self,
             &self.config.default_inference,
             "context_create",
             payload,
-            "Types::Value(String,
-        )",
+            "Types::Value(String)",
         )
         .await
     }
 
     async fn context_create_and_switch(
         &self,
-        context: ModelContext,
+        context: Option<ModelContext>,
     ) -> Result<String, ClientError> {
-        let payload = to_value_payload(&context)?;
+        let payload = match context {
+            Some(ctx) => to_value_payload(&ctx)?,
+            None => Types::Value(serde_json::Value::Null),
+        };
         call_petal_expect_value::<String>(
             self,
             &self.config.default_inference,
             "context_create_and_switch",
             payload,
-            "Types::Value(String,
-        )",
+            "Types::Value(String)",
         )
         .await
     }
@@ -383,8 +373,7 @@ impl InferenceExt for Client {
             &self.config.default_inference,
             "context_list",
             Types::Trigger,
-            "Types::Value(Vec<String>,
-        )",
+            "Types::Value(Vec<String>)",
         )
         .await
     }
@@ -395,8 +384,7 @@ impl InferenceExt for Client {
             &self.config.default_inference,
             "context_active_get",
             Types::Trigger,
-            "Types::Value(String | null,
-        )",
+            "Types::Value(String | null)",
         )
         .await
     }
@@ -410,7 +398,7 @@ impl InferenceExt for Client {
         let loaded = self.model_load(model).await?;
         self.chat_mode_set(chat_mode).await?;
         self.chat_load(chat).await?;
-        Ok(loaded.session_name)
+        Ok(loaded)
     }
 
     async fn send_user_turn(

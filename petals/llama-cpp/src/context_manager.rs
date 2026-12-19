@@ -1,13 +1,14 @@
 use chryzantema_config::{ClientConfig, public_server_config};
 use chryzantema_error::InferenceError;
 use chryzantema_hdk::{Client, ReceivedEvent};
-use chryzantema_proto::ChatMessage;
+use chryzantema_proto::{ChatMessage, ToolDecision, ToolSettings, is_tool_in_list};
 use chryzantema_sem::request_approval;
 use chryzantema_types::Types;
 use minijinja::{Environment, context};
 use regex::Regex;
 use serde_json::Map;
 use tokio::runtime::Handle;
+use tracing::warn;
 
 pub struct ContextManager<'a> {
     template_environment: Environment<'a>,
@@ -17,8 +18,7 @@ pub struct ContextManager<'a> {
     tools: Vec<String>,
     function_regex: Option<Regex>,
     parameter_regex: Option<Regex>,
-    tool_allowlist: Option<Vec<String>>,
-    tool_blocklist: Option<Vec<String>>,
+    tool_settings: ToolSettings,
 }
 
 impl<'a> ContextManager<'a> {
@@ -29,8 +29,7 @@ impl<'a> ContextManager<'a> {
         chat_template: String,
         function_regex: Option<String>,
         parameter_regex: Option<String>,
-        tool_allowlist: Option<Vec<String>>,
-        tool_blocklist: Option<Vec<String>>,
+        tool_settings: ToolSettings,
     ) -> Result<Self, InferenceError> {
         let psc = public_server_config().ok_or_else(|| {
             InferenceError::config("Public server configuration is unavailable", None::<String>)
@@ -56,9 +55,31 @@ impl<'a> ContextManager<'a> {
             tools: Vec::new(),
             function_regex: function_regex.as_deref().map(Regex::new).transpose()?,
             parameter_regex: parameter_regex.as_deref().map(Regex::new).transpose()?,
-            tool_allowlist,
-            tool_blocklist,
+            tool_settings,
         })
+    }
+
+    fn warn_unknown_patterns(
+        list_name: &str,
+        patterns: Option<&Vec<String>>,
+        known_tools: &[String],
+    ) {
+        let Some(entries) = patterns else {
+            return;
+        };
+
+        for pattern in entries {
+            let matched = known_tools
+                .iter()
+                .any(|tool| is_tool_in_list(tool, std::slice::from_ref(pattern)));
+            if !matched {
+                warn!(
+                    list = list_name,
+                    pattern = %pattern,
+                    "Tool or petal pattern not found in available tools; skipping"
+                );
+            }
+        }
     }
 
     pub async fn init_tools(&mut self) -> Result<(), InferenceError> {
@@ -89,23 +110,34 @@ impl<'a> ContextManager<'a> {
             _ => Vec::new(),
         };
 
-        self.tools = match (&self.tool_allowlist, &self.tool_blocklist) {
+        let known_tool_names: Vec<String> = all_tools
+            .iter()
+            .filter_map(|(name, _)| name.clone())
+            .collect();
+
+        for (list_name, list) in [
+            ("tool_allowlist", self.tool_settings.tool_allowlist.as_ref()),
+            ("tool_blocklist", self.tool_settings.tool_blocklist.as_ref()),
+            ("allow_tools", self.tool_settings.allow_tools.as_ref()),
+            ("ask_tools", self.tool_settings.ask_tools.as_ref()),
+            ("deny_tools", self.tool_settings.deny_tools.as_ref()),
+        ] {
+            Self::warn_unknown_patterns(list_name, list, &known_tool_names);
+        }
+
+        self.tools = match (
+            &self.tool_settings.tool_allowlist,
+            &self.tool_settings.tool_blocklist,
+        ) {
             (Some(allow), _) => all_tools
                 .into_iter()
-                .filter(|(name, _)| {
-                    name.as_deref()
-                        .is_some_and(|n| allow.iter().any(|p| Self::tool_matches(n, p)))
-                })
+                .filter(|(name, _)| name.as_deref().is_some_and(|n| is_tool_in_list(n, allow)))
                 .map(|(_, raw)| raw)
                 .collect(),
 
             (None, Some(block)) => all_tools
                 .into_iter()
-                .filter(|(name, _)| {
-                    !name
-                        .as_deref()
-                        .is_some_and(|n| block.iter().any(|p| Self::tool_matches(n, p)))
-                })
+                .filter(|(name, _)| !name.as_deref().is_some_and(|n| is_tool_in_list(n, block)))
                 .map(|(_, raw)| raw)
                 .collect(),
 
@@ -124,17 +156,6 @@ impl<'a> ContextManager<'a> {
             .get("name")?
             .as_str()
             .map(String::from)
-    }
-
-    fn tool_matches(tool_name: &str, pattern: &str) -> bool {
-        if tool_name == pattern {
-            return true;
-        }
-
-        !pattern.contains("::")
-            && tool_name
-                .strip_prefix(pattern)
-                .is_some_and(|rest| rest.starts_with("::"))
     }
 
     pub fn extend_history(&mut self, messages: impl IntoIterator<Item = ChatMessage>) {
@@ -236,6 +257,33 @@ impl<'a> ContextManager<'a> {
         let (petal_name, event_name) = function_name
             .split_once("::")
             .ok_or_else(|| InferenceError::invalid_tool_name(&function_name))?;
+        let decision = self.tool_settings.evaluate_tool(&function_name);
+
+        match decision {
+            ToolDecision::Deny(name) => {
+                return Ok(Some((
+                    tool_call_end,
+                    format!("Tool error: trying to call tool '{name}' from deny list."),
+                )));
+            }
+            ToolDecision::Ask(name) => {
+                let approved = tokio::task::block_in_place(|| {
+                    Handle::current().block_on(request_approval(format!(
+                        "Approve calling tool '{name}' with arguments: {}",
+                        serde_json::Value::Object(parameters.clone())
+                    )))
+                })
+                .map_err(|e| InferenceError::approval_request(e.to_string()))?;
+
+                if !approved {
+                    return Ok(Some((
+                        tool_call_end,
+                        format!("Tool execution for '{name}' was not approved."),
+                    )));
+                }
+            }
+            ToolDecision::Allow(_) => {}
+        }
 
         let rendered = tokio::task::block_in_place(|| {
             Handle::current().block_on(async {

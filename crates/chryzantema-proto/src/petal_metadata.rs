@@ -23,10 +23,33 @@ pub struct EventDescription {
     pub additional_properties: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum SchemaType {
+    Single(String),
+    Array(Vec<String>),
+}
+impl From<String> for SchemaType {
+    fn from(value: String) -> Self {
+        Self::Single(value)
+    }
+}
+impl From<&str> for SchemaType {
+    fn from(value: &str) -> Self {
+        Self::Single(value.to_string())
+    }
+}
+
+impl Default for SchemaType {
+    fn default() -> Self {
+        SchemaType::Single(String::new())
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PropertyDescription {
     #[serde(rename = "type", default)]
-    pub type_: String,
+    pub type_: SchemaType,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -348,7 +371,7 @@ mod tests {
 
         // Check a few properties survived the round-trip
         let loc = restored_event.properties.get("location").unwrap();
-        assert_eq!(loc.type_, "string");
+        assert_eq!(loc.type_, "string".into());
         assert_eq!(
             loc.description.as_deref(),
             Some("The city name, e.g. San Francisco")
@@ -361,12 +384,12 @@ mod tests {
         );
 
         let tags = restored_event.properties.get("tags").unwrap();
-        assert_eq!(tags.type_, "array");
+        assert_eq!(tags.type_, "array".into());
         assert!(tags.items.is_some());
-        assert_eq!(tags.items.as_ref().unwrap().type_, "string");
+        assert_eq!(tags.items.as_ref().unwrap().type_, "string".into());
 
         let addr = restored_event.properties.get("address").unwrap();
-        assert_eq!(addr.type_, "object");
+        assert_eq!(addr.type_, "object".into());
         assert!(addr.properties.is_some());
         assert_eq!(addr.required.as_ref().unwrap(), &vec!["street".to_string()]);
     }
@@ -503,8 +526,8 @@ mod tests {
         let pet = ev.properties.get("pet").unwrap();
         assert_eq!(pet.title.as_deref(), Some("Pet"));
         assert_eq!(pet.one_of.as_ref().unwrap().len(), 2);
-        assert_eq!(pet.one_of.as_ref().unwrap()[0].type_, "string");
-        assert_eq!(pet.one_of.as_ref().unwrap()[1].type_, "integer");
+        assert_eq!(pet.one_of.as_ref().unwrap()[0].type_, "string".into());
+        assert_eq!(pet.one_of.as_ref().unwrap()[1].type_, "integer".into());
 
         let kind = ev.properties.get("kind").unwrap();
         assert_eq!(kind.const_value, Some(json!("cat")));
@@ -544,7 +567,7 @@ mod tests {
     #[test]
     fn test_property_description_defaults() {
         let p = PropertyDescription::default();
-        assert_eq!(p.type_, "");
+        assert_eq!(p.type_, "".into());
         assert!(p.description.is_none());
         assert!(p.enum_values.is_none());
         assert!(p.items.is_none());

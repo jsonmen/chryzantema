@@ -39,7 +39,8 @@ impl Default for ClientConfig {
             event_cache_size: 128,
             event_ttl_sec: 600,
             concurrent_streams: 5,
-            default_inference: String::from("llama-cpp"),
+            // change to llama-cpp if you selected llama-cpp as your inference
+            default_inference: String::from("openai-api"),
             chat_manager_petal: String::from("chat_manager"),
             model_manager_petal: String::from("model_manager"),
         }

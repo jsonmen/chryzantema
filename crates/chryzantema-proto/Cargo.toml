@@ -6,14 +6,15 @@ edition.workspace = true
 [features]
 chat-message   = []
 
-chat-metadata  = ["chat-message", "dep:time"]
+chat-metadata  = ["chat-message", "dep:time", "model-metadata"]
 
 communication  = ["event", "dep:tokio", "dep:tracing"]
 event          = ["dep:chryzantema-types"]
-model-metadata = []
+model-metadata = ["tool-filtering"]
 petal-metadata = []
 petal-config = []
 prompt = []
+tool-filtering = ["petal-metadata"]
 
 [dependencies]
 chryzantema-types = { workspace = true, optional = true }

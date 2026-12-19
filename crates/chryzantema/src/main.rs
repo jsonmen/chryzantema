@@ -145,14 +145,6 @@ async fn handle_send(sub_m: &ArgMatches, client: &Client) -> anyhow::Result<()> 
 
     let payload = build_payload(payload_type, payload_raw)?;
 
-    tracing::info!(
-        petal = petal_name,
-        event = event_name,
-        payload_type = payload_type,
-        stream_live = stream_live,
-        "Sending event via Client"
-    );
-
     let event_id = client.send_event(petal_name, event_name, payload).await?;
     tracing::debug!(event_id, "Event queued; awaiting response");
 

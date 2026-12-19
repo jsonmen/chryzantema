@@ -11,7 +11,10 @@ mod event;
 mod model_metadata;
 
 #[cfg(feature = "petal-metadata")]
-mod petal_metadata;
+pub mod petal_metadata;
+
+#[cfg(feature = "tool-filtering")]
+mod tool_filtering;
 
 #[cfg(feature = "petal-config")]
 mod petal_config;
@@ -34,14 +37,16 @@ pub use event::Event;
 #[cfg(feature = "model-metadata")]
 pub use model_metadata::{
     LlamaParameters, ModelContext, ModelEntry, ModelMetadata, ModelParameters,
-    OpenRouterParameters, ToolCallFormat, ToolCallKind,
+    OpenAiModelParameters, ToolCallFormat, ToolCallKind,
 };
-
 #[cfg(feature = "petal-config")]
 pub use petal_config::{ConfigValue, PetalConfig, ResolvedConfig};
 
+#[cfg(feature = "tool-filtering")]
+pub use tool_filtering::{ToolDecision, ToolSettings, is_tool_in_list, matches_tool_pattern};
+
 #[cfg(feature = "petal-metadata")]
-pub use petal_metadata::{EventDescription, PetalMetadata, PropertyDescription};
+pub use petal_metadata::{EventDescription, ParametersSchema, PetalMetadata, PropertyDescription};
 
 #[cfg(feature = "prompt")]
 pub use prompt::Prompt;

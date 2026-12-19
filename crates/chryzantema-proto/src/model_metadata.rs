@@ -1,3 +1,4 @@
+use crate::ToolSettings;
 use serde::{Deserialize, Deserializer, Serialize};
 
 // ============================================================================
@@ -179,8 +180,6 @@ pub struct LlamaParameters {
     pub grammar: String,
     pub chat_template: String,
     pub tool_call: ToolCallFormat,
-    pub tool_allowlist: Option<Vec<String>>,
-    pub tool_blocklist: Option<Vec<String>>,
 
     // --- Local Hardware & Performance ---
     pub context_size: u32,
@@ -218,8 +217,6 @@ impl Default for LlamaParameters {
             grammar: String::new(),
             chat_template: String::from("chatml"),
             tool_call: ToolCallFormat::default(),
-            tool_allowlist: None,
-            tool_blocklist: None,
             context_size: 2048,
             flash_attn: -1,
             main_gpu_index: 0,
@@ -236,8 +233,8 @@ impl Default for LlamaParameters {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ModelContext {
     pub system_prompt: String,
-    pub tool_allowlist: Option<Vec<String>>,
-    pub tool_blocklist: Option<Vec<String>>,
+    #[serde(default)]
+    pub tool_settings: ToolSettings,
 }
 
 // ============================================================================
@@ -273,17 +270,24 @@ pub enum ModelParameters {
         filename: String,
         #[serde(flatten)]
         params: LlamaParameters,
+        #[serde(default)]
+        tool_settings: ToolSettings,
     },
     LlamaCpp {
         path: String,
         #[serde(flatten)]
         params: LlamaParameters,
+        #[serde(default)]
+        tool_settings: ToolSettings,
     },
     OpenAiApi {
         #[serde(flatten)]
         params: OpenAiModelParameters,
+        #[serde(default)]
+        tool_settings: ToolSettings,
     },
 }
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ModelMetadata {
     pub model_name: String,
@@ -304,13 +308,8 @@ pub struct ModelEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "petal-metadata")]
 
-    // ------------------------------------------------------------------
-    // Helpers
-    // ------------------------------------------------------------------
-
-    // `ToolCallFormat` doesn't derive `PartialEq`, so compare field-by-field.
-    // (Deriving `PartialEq` on it would let you drop this helper.)
     fn assert_format_eq(actual: &ToolCallFormat, expected: &ToolCallFormat) {
         assert_eq!(actual.kind, expected.kind);
         assert_eq!(actual.function_regex, expected.function_regex);
@@ -327,10 +326,6 @@ mod tests {
         ToolCallKind::None,
     ];
 
-    // ------------------------------------------------------------------
-    // Defaults & presets
-    // ------------------------------------------------------------------
-
     #[test]
     fn tool_call_kind_default_is_none() {
         assert_eq!(ToolCallKind::default(), ToolCallKind::None);
@@ -342,7 +337,6 @@ mod tests {
         assert_eq!(d.kind, ToolCallKind::None);
         assert!(d.function_regex.is_none());
         assert!(d.parameter_regex.is_none());
-        // `default()` and `preset(None)` must agree.
         assert_format_eq(&d, &ToolCallFormat::preset(ToolCallKind::None));
     }
 
@@ -390,10 +384,6 @@ mod tests {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Custom Deserialize: string (preset name) form
-    // ------------------------------------------------------------------
-
     #[test]
     fn deserialize_preset_string_is_case_insensitive() {
         let f: ToolCallFormat = serde_json::from_str(r#""qwenjson""#).unwrap();
@@ -419,14 +409,9 @@ mod tests {
 
     #[test]
     fn deserialize_tool_call_format_rejects_non_string_non_object() {
-        // The visitor only implements `visit_str` and `visit_map`.
         let err = serde_json::from_str::<ToolCallFormat>("42").unwrap_err();
         assert!(err.to_string().contains("invalid type"), "{err}");
     }
-
-    // ------------------------------------------------------------------
-    // Custom Deserialize: object form
-    // ------------------------------------------------------------------
 
     #[test]
     fn deserialize_object_form_uses_given_fields() {
@@ -447,9 +432,6 @@ mod tests {
 
     #[test]
     fn deserialize_object_form_does_not_apply_preset() {
-        // Important behavior: `preset(...)` is only invoked for the *string*
-        // form. The object form takes `kind` as a plain enum field and leaves
-        // the regexes `None` unless the caller supplies them.
         let f: ToolCallFormat = serde_json::from_str(r#"{"kind":"QwenJson"}"#).unwrap();
         assert_eq!(f.kind, ToolCallKind::QwenJson);
         assert!(f.function_regex.is_none());
@@ -458,15 +440,9 @@ mod tests {
 
     #[test]
     fn deserialize_object_form_uses_enum_variant_case_for_kind() {
-        // Unlike the string form, the object form goes through the derived
-        // `Deserialize` for `ToolCallKind`, which is case-sensitive PascalCase.
         let err = serde_json::from_str::<ToolCallFormat>(r#"{"kind":"mistral"}"#).unwrap_err();
         assert!(err.to_string().contains("unknown variant"), "{err}");
     }
-
-    // ------------------------------------------------------------------
-    // Serialization / round-trips
-    // ------------------------------------------------------------------
 
     #[test]
     fn tool_call_format_serializes_as_object() {
@@ -486,10 +462,6 @@ mod tests {
             assert_format_eq(&back, &original);
         }
     }
-
-    // ------------------------------------------------------------------
-    // LlamaParameters
-    // ------------------------------------------------------------------
 
     #[test]
     fn llama_parameters_defaults() {
@@ -551,12 +523,8 @@ mod tests {
         assert_eq!(serde_json::to_value(&back).unwrap(), json);
     }
 
-    // ------------------------------------------------------------------
-    // OpenRouterParams
-    // ------------------------------------------------------------------
-
     #[test]
-    fn openrouter_params_round_trip() {
+    fn openai_params_round_trip() {
         let original = OpenAiModelParameters {
             model: "gpt-4".into(),
             base_url: "api.openai.com/v1".into(),
@@ -572,12 +540,8 @@ mod tests {
         assert_eq!(back.timeout_secs, original.timeout_secs);
     }
 
-    // ------------------------------------------------------------------
-    // ModelMeta (internally tagged + flatten)
-    // ------------------------------------------------------------------
-
     #[test]
-    fn model_meta_huggingface() {
+    fn model_parameters_huggingface() {
         let json = r#"{
             "type": "HuggingFace",
             "repo_path": "org/repo",
@@ -589,10 +553,10 @@ mod tests {
                 repo_path,
                 filename,
                 params,
+                ..
             } => {
                 assert_eq!(repo_path, "org/repo");
                 assert_eq!(filename, "model.gguf");
-                // Explicit field wins, missing fields fall back to defaults.
                 assert_eq!(params.temp, 0.5);
                 assert_eq!(params.context_size, LlamaParameters::default().context_size);
             }
@@ -601,10 +565,10 @@ mod tests {
     }
 
     #[test]
-    fn model_meta_llamacpp() {
+    fn model_parameters_llamacpp() {
         let json = r#"{"type":"LlamaCpp","path":"/models/x.gguf"}"#;
         match serde_json::from_str::<ModelParameters>(json).unwrap() {
-            ModelParameters::LlamaCpp { path, params } => {
+            ModelParameters::LlamaCpp { path, params, .. } => {
                 assert_eq!(path, "/models/x.gguf");
                 assert_eq!(params.chat_template, "chatml");
             }
@@ -613,23 +577,22 @@ mod tests {
     }
 
     #[test]
-    fn model_meta_openrouter() {
-        // `site_url` / `site_title` are `Option` and may be omitted.
-        let json = r#"{"type":"OpenRouter","base_url":"k","model":"m", "timeout": 1000}"#;
+    fn model_parameters_openai() {
+        let json = r#"{"type":"OpenAiApi","base_url":"k","model":"m","timeout_secs":1000}"#;
         match serde_json::from_str::<ModelParameters>(json).unwrap() {
-            ModelParameters::OpenAiApi { params } => {
+            ModelParameters::OpenAiApi { params, .. } => {
                 assert_eq!(params.base_url, "k");
                 assert_eq!(params.model, "m");
                 assert!(params.temperature.is_none());
                 assert!(params.max_tokens.is_none());
                 assert_eq!(params.timeout_secs, 1000);
             }
-            other => panic!("expected OpenRouter, got {other:?}"),
+            other => panic!("expected OpenAiApi, got {other:?}"),
         }
     }
 
     #[test]
-    fn model_meta_unknown_type_errors() {
+    fn model_parameters_unknown_type_errors() {
         let err = serde_json::from_str::<ModelParameters>(r#"{"type":"Skynet"}"#).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("Skynet"), "{msg}");
@@ -637,9 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn model_meta_huggingface_accepts_tool_call_preset_string() {
-        // Exercises the custom visitor through `flatten` + internally tagged
-        // enum — the most fragile combination in this file.
+    fn model_parameters_huggingface_accepts_tool_call_preset_string() {
         let json = r#"{
             "type": "HuggingFace",
             "repo_path": "r",
@@ -656,16 +617,18 @@ mod tests {
     }
 
     #[test]
-    fn model_meta_round_trips() {
+    fn model_parameters_round_trips() {
         let cases = [
             ModelParameters::HuggingFace {
                 repo_path: "org/repo".into(),
                 filename: "model.gguf".into(),
                 params: LlamaParameters::default(),
+                tool_settings: ToolSettings::default(),
             },
             ModelParameters::LlamaCpp {
                 path: "/models/x.gguf".into(),
                 params: LlamaParameters::default(),
+                tool_settings: ToolSettings::default(),
             },
             ModelParameters::OpenAiApi {
                 params: OpenAiModelParameters {
@@ -675,6 +638,7 @@ mod tests {
                     max_tokens: Some(100),
                     timeout_secs: 100,
                 },
+                tool_settings: ToolSettings::default(),
             },
         ];
 

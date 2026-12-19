@@ -1,3 +1,4 @@
+use crate::ModelContext;
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "chat-metadata")]
@@ -19,8 +20,7 @@ pub struct ChatMetadata {
     #[serde(with = "time::serde::rfc3339")]
     pub last_message_date: OffsetDateTime,
     pub messages: Vec<ChatMessage>,
-    pub tool_allowlist: Option<Vec<String>>,
-    pub tool_blocklist: Option<Vec<String>>,
+    pub model_context: ModelContext,
 }
 
 #[cfg(feature = "chat-metadata")]
@@ -81,11 +81,19 @@ mod message_tests {
 #[cfg(all(test, feature = "chat-metadata"))]
 mod metadata_tests {
     use super::*;
+    use crate::ToolSettings;
     use time::UtcOffset;
     use time::format_description::well_known::Rfc3339;
 
     fn dt(s: &str) -> OffsetDateTime {
         OffsetDateTime::parse(s, &Rfc3339).unwrap()
+    }
+
+    fn default_model_context() -> ModelContext {
+        ModelContext {
+            system_prompt: String::new(),
+            tool_settings: ToolSettings::default(),
+        }
     }
 
     fn same_instant(a: OffsetDateTime, b: OffsetDateTime) {
@@ -96,8 +104,6 @@ mod metadata_tests {
         );
     }
 
-    // ---------------- wire format ----------------
-
     #[test]
     fn chat_metadata_serializes_dates_as_rfc3339() {
         let meta = ChatMetadata {
@@ -105,8 +111,7 @@ mod metadata_tests {
             creation_date: dt("2023-11-01T12:34:56Z"),
             last_message_date: dt("2023-11-02T08:00:00Z"),
             messages: vec![],
-            tool_allowlist: None,
-            tool_blocklist: None,
+            model_context: default_model_context(),
         };
 
         let v = serde_json::to_value(&meta).unwrap();
@@ -120,7 +125,10 @@ mod metadata_tests {
             "title": "t",
             "creation_date": "2023-11-01T12:34:56Z",
             "last_message_date": "2023-11-02T08:00:00Z",
-            "messages": []
+            "messages": [],
+            "model_context": {
+                "system_prompt": ""
+            }
         }"#;
         let meta: ChatMetadata = serde_json::from_str(json).unwrap();
         same_instant(meta.creation_date, dt("2023-11-01T12:34:56Z"));
@@ -133,7 +141,10 @@ mod metadata_tests {
             "title": "t",
             "creation_date": "2023-01-01T12:00:00+02:00",
             "last_message_date": "2023-01-01T12:00:00+02:00",
-            "messages": []
+            "messages": [],
+            "model_context": {
+                "system_prompt": ""
+            }
         }"#;
         let meta: ChatMetadata = serde_json::from_str(json).unwrap();
         same_instant(meta.creation_date, dt("2023-01-01T10:00:00Z"));
@@ -148,8 +159,7 @@ mod metadata_tests {
             creation_date: dt("2023-06-15T08:30:00+05:30"),
             last_message_date: dt("2023-06-15T08:30:00+05:30"),
             messages: vec![],
-            tool_allowlist: None,
-            tool_blocklist: None,
+            model_context: default_model_context(),
         };
 
         let json = serde_json::to_string(&original).unwrap();
@@ -167,7 +177,10 @@ mod metadata_tests {
             "title": "t",
             "creation_date": "not a date",
             "last_message_date": "2023-01-01T00:00:00Z",
-            "messages": []
+            "messages": [],
+            "model_context": {
+                "system_prompt": ""
+            }
         }"#;
         let err = serde_json::from_str::<ChatMetadata>(json).unwrap_err();
         let msg = err.to_string();
@@ -183,7 +196,10 @@ mod metadata_tests {
             "title": "t",
             "creation_date": 1698845696,
             "last_message_date": 1698845696,
-            "messages": []
+            "messages": [],
+            "model_context": {
+                "system_prompt": ""
+            }
         }"#;
         assert!(serde_json::from_str::<ChatMetadata>(json).is_err());
     }
@@ -217,8 +233,7 @@ mod metadata_tests {
                     message: "Hello!".into(),
                 },
             ],
-            tool_allowlist: None,
-            tool_blocklist: None,
+            model_context: default_model_context(),
         };
 
         let json = serde_json::to_string(&original).unwrap();
@@ -241,8 +256,7 @@ mod metadata_tests {
             creation_date: dt("2023-01-01T00:00:00Z"),
             last_message_date: dt("2023-01-01T00:00:00Z"),
             messages: Vec::new(),
-            tool_allowlist: None,
-            tool_blocklist: None,
+            model_context: default_model_context(),
         };
 
         let json = serde_json::to_string(&original).unwrap();

@@ -184,7 +184,7 @@ fn parse_property_description(val: &Value) -> Result<PropertyDescription, Chryza
     let const_value = obj.get("const").cloned();
 
     Ok(PropertyDescription {
-        type_,
+        type_: type_.into(),
         description,
         enum_values,
         items,

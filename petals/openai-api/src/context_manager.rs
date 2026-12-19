@@ -1,18 +1,18 @@
 use chryzantema_config::{ClientConfig, public_server_config};
 use chryzantema_error::InferenceError;
 use chryzantema_hdk::{Client, ReceivedEvent};
-use chryzantema_proto::ChatMessage;
+use chryzantema_proto::{ChatMessage, ToolDecision, ToolSettings, is_tool_in_list};
 use chryzantema_sem::request_approval;
 use chryzantema_types::Types;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
+use tracing::warn;
 
 pub struct OpenAiContextManager {
     pub system_prompt: String,
     pub history: Vec<ChatMessage>,
     pub tools: Vec<Value>,
-    pub tool_allowlist: Option<Vec<String>>,
-    pub tool_blocklist: Option<Vec<String>>,
+    pub tool_settings: ToolSettings,
     hdk_client: Mutex<Client>,
 }
 
@@ -21,8 +21,7 @@ impl OpenAiContextManager {
         context_name: impl Into<String>,
         client_config: ClientConfig,
         system_prompt: String,
-        tool_allowlist: Option<Vec<String>>,
-        tool_blocklist: Option<Vec<String>>,
+        tool_settings: ToolSettings,
     ) -> Result<Self, InferenceError> {
         let context_name = context_name.into();
         let psc = public_server_config().ok_or_else(|| {
@@ -49,10 +48,51 @@ impl OpenAiContextManager {
             system_prompt,
             history,
             tools: Vec::new(),
-            tool_allowlist,
-            tool_blocklist,
+            tool_settings,
             hdk_client: Mutex::new(client),
         })
+    }
+
+    fn warn_unknown_patterns(
+        list_name: &str,
+        patterns: Option<&Vec<String>>,
+        known_tools: &[String],
+    ) {
+        let Some(entries) = patterns else {
+            return;
+        };
+
+        for pattern in entries {
+            let matched = known_tools
+                .iter()
+                .any(|tool| is_tool_in_list(tool, std::slice::from_ref(pattern)));
+            if !matched {
+                warn!(
+                    list = list_name,
+                    pattern = %pattern,
+                    "Tool or petal pattern not found in available tools; skipping"
+                );
+            }
+        }
+    }
+
+    fn filter_initial_tools(&self, all_tools: Vec<(Option<String>, Value)>) -> Vec<Value> {
+        match (
+            &self.tool_settings.tool_allowlist,
+            &self.tool_settings.tool_blocklist,
+        ) {
+            (Some(allow), _) => all_tools
+                .into_iter()
+                .filter(|(name, _)| name.as_deref().is_some_and(|n| is_tool_in_list(n, allow)))
+                .map(|(_, tool)| tool)
+                .collect(),
+            (None, Some(block)) => all_tools
+                .into_iter()
+                .filter(|(name, _)| !name.as_deref().is_some_and(|n| is_tool_in_list(n, block)))
+                .map(|(_, tool)| tool)
+                .collect(),
+            (None, None) => all_tools.into_iter().map(|(_, tool)| tool).collect(),
+        }
     }
 
     pub async fn init_tools(&mut self) -> Result<(), InferenceError> {
@@ -78,26 +118,22 @@ impl OpenAiContextManager {
             _ => Vec::new(),
         };
 
-        self.tools = match (&self.tool_allowlist, &self.tool_blocklist) {
-            (Some(allow), _) => all_tools
-                .into_iter()
-                .filter(|(name, _)| {
-                    name.as_deref()
-                        .is_some_and(|n| allow.iter().any(|pat| Self::tool_matches(n, pat)))
-                })
-                .map(|(_, tool)| tool)
-                .collect(),
-            (None, Some(block)) => all_tools
-                .into_iter()
-                .filter(|(name, _)| {
-                    !name
-                        .as_deref()
-                        .is_some_and(|n| block.iter().any(|pat| Self::tool_matches(n, pat)))
-                })
-                .map(|(_, tool)| tool)
-                .collect(),
-            (None, None) => all_tools.into_iter().map(|(_, tool)| tool).collect(),
-        };
+        let known_tool_names: Vec<String> = all_tools
+            .iter()
+            .filter_map(|(name, _)| name.clone())
+            .collect();
+
+        for (list_name, list) in [
+            ("tool_allowlist", self.tool_settings.tool_allowlist.as_ref()),
+            ("tool_blocklist", self.tool_settings.tool_blocklist.as_ref()),
+            ("allow_tools", self.tool_settings.allow_tools.as_ref()),
+            ("ask_tools", self.tool_settings.ask_tools.as_ref()),
+            ("deny_tools", self.tool_settings.deny_tools.as_ref()),
+        ] {
+            Self::warn_unknown_patterns(list_name, list, &known_tool_names);
+        }
+
+        self.tools = self.filter_initial_tools(all_tools);
 
         Ok(())
     }
@@ -107,16 +143,6 @@ impl OpenAiContextManager {
             .get("name")?
             .as_str()
             .map(String::from)
-    }
-
-    fn tool_matches(tool_name: &str, pattern: &str) -> bool {
-        if tool_name == pattern {
-            return true;
-        }
-        !pattern.contains("::")
-            && tool_name
-                .strip_prefix(pattern)
-                .is_some_and(|rest| rest.starts_with("::"))
     }
 
     pub fn push_message(&mut self, role: impl Into<String>, message: impl Into<String>) {
@@ -182,6 +208,26 @@ impl OpenAiContextManager {
             serde_json::from_str(arguments_json)
                 .map_err(|e| InferenceError::invalid_json("tool arguments", arguments_json, e))?
         };
+
+        match self.tool_settings.evaluate_tool(function_name) {
+            ToolDecision::Deny(name) => {
+                return Ok(format!(
+                    "Tool error: trying to call tool '{name}' from deny list."
+                ));
+            }
+            ToolDecision::Ask(name) => {
+                let approved = request_approval(format!(
+                    "Approve calling tool '{name}' with arguments: {args_value}"
+                ))
+                .await
+                .map_err(|e| InferenceError::approval_request(e.to_string()))?;
+
+                if !approved {
+                    return Ok(format!("Tool execution for '{name}' was not approved."));
+                }
+            }
+            ToolDecision::Allow(_) => {}
+        }
 
         let client = self.hdk_client.lock().await;
 

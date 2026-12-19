@@ -164,9 +164,33 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                                         "required": ["role", "message"],
                                         "additionalProperties": false
                                     }
+                                },
+                                "model_context": {
+                                    "type": "object",
+                                    "description": "Model context and tool settings for the chat",
+                                    "properties": {
+                                        "system_prompt": {
+                                            "type": "string",
+                                            "description": "System prompt for the model"
+                                        },
+                                        "tool_settings": {
+                                            "type": "object",
+                                            "description": "Tool allow/block/approval settings",
+                                            "properties": {
+                                                "tool_allowlist": { "type": ["array", "null"], "items": { "type": "string" } },
+                                                "tool_blocklist": { "type": ["array", "null"], "items": { "type": "string" } },
+                                                "allow_tools":    { "type": ["array", "null"], "items": { "type": "string" } },
+                                                "ask_tools":      { "type": ["array", "null"], "items": { "type": "string" } },
+                                                "deny_tools":     { "type": ["array", "null"], "items": { "type": "string" } }
+                                            },
+                                            "additionalProperties": false
+                                        }
+                                    },
+                                    "required": ["system_prompt"],
+                                    "additionalProperties": false
                                 }
                             },
-                            "required": ["title", "creation_date", "last_message_date", "messages"],
+                            "required": ["title", "creation_date", "last_message_date", "messages", "model_context"],
                             "additionalProperties": false
                         }
                     },

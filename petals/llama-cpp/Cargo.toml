@@ -8,7 +8,7 @@ workspace = true
 
 [dependencies]
 # Internal workspace dependencies
-chryzantema-proto = { workspace = true, features = ["chat-metadata", "model-metadata", "petal-config", "petal-metadata", "prompt"] }
+chryzantema-proto = { workspace = true, features = ["chat-metadata", "model-metadata", "petal-config", "petal-metadata", "prompt", "tool-filtering"] }
 chryzantema-sem.workspace = true
 chryzantema-traits.workspace = true
 chryzantema-hdk.workspace = true
@@ -30,3 +30,4 @@ tracing.workspace = true
 regex.workspace = true
 minijinja.workspace = true
 dashmap.workspace = true
+arc-swap.workspace = true

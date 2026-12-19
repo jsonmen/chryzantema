@@ -1,9 +1,9 @@
 use crate::client::Client;
-use crate::inference::{InferenceExt, ModelSessionLoadResult};
+use crate::inference::InferenceExt;
 use crate::utils::{call_petal_expect_success, call_petal_expect_value, to_value_payload};
 use async_trait::async_trait;
 use chryzantema_error::ClientError;
-use chryzantema_proto::{ModelMetadata, ModelParameters};
+use chryzantema_proto::{ModelMetadata, ModelParameters, ToolSettings};
 use chryzantema_types::Types;
 
 /// Extension trait for the `model-manager` petal (`add_model`, `remove_model`, `get_model`, `list_models`)
@@ -29,7 +29,7 @@ pub trait ModelManagerExt {
     async fn get_and_load_model(
         &self,
         model_name: impl Into<String> + Send,
-    ) -> Result<ModelSessionLoadResult, ClientError>
+    ) -> Result<String, ClientError>
     where
         Self: InferenceExt + Sync;
 
@@ -39,6 +39,7 @@ pub trait ModelManagerExt {
         system_prompt: impl Into<String>,
         path: impl Into<String>,
         params: chryzantema_proto::LlamaParameters,
+        default_tool_settings: ToolSettings,
     ) -> ModelMetadata {
         ModelMetadata {
             model_name: model_name.into(),
@@ -46,6 +47,7 @@ pub trait ModelManagerExt {
             params: ModelParameters::LlamaCpp {
                 path: path.into(),
                 params,
+                tool_settings: default_tool_settings,
             },
         }
     }
@@ -99,7 +101,7 @@ impl ModelManagerExt for Client {
     async fn get_and_load_model(
         &self,
         model_name: impl Into<String> + Send,
-    ) -> Result<ModelSessionLoadResult, ClientError>
+    ) -> Result<String, ClientError>
     where
         Self: InferenceExt + Sync,
     {

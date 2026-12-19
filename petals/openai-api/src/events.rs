@@ -5,7 +5,7 @@ use chryzantema_error::InferenceError;
 use chryzantema_petal::Petal;
 use chryzantema_proto::{
     ChatMetadata, ModelContext as ProtoModelContext, ModelMetadata, ModelParameters,
-    OpenAiModelParameters, Prompt, ResolvedConfig,
+    OpenAiModelParameters, Prompt, ResolvedConfig, ToolSettings,
 };
 use chryzantema_types::Types;
 use dashmap::mapref::entry::Entry;
@@ -63,22 +63,37 @@ fn require_active_context_session(
     Ok((active_ctx, ctx_session))
 }
 
+fn resolve_model_context_input(
+    event_name: &str,
+    payload: Types,
+    session: &OpenAiSession,
+) -> Result<(String, ToolSettings), InferenceError> {
+    match payload {
+        Types::Value(Value::Null) => Ok((
+            session.default_system_prompt.clone(),
+            session.default_tool_settings.clone(),
+        )),
+        Types::Value(value) => {
+            let ctx_meta: ProtoModelContext =
+                serde_json::from_value(value).map_err(InferenceError::from)?;
+            Ok((ctx_meta.system_prompt, ctx_meta.tool_settings))
+        }
+        _ => Err(InferenceError::custom(format!(
+            "Expected Types::Value (ModelContext or Null) for '{event_name}'"
+        ))),
+    }
+}
+
 async fn create_initialized_context_manager(
     context_name: &str,
     config: Option<ResolvedConfig>,
     system_prompt: String,
-    tool_allowlist: Option<Vec<String>>,
-    tool_blocklist: Option<Vec<String>>,
+    tool_settings: ToolSettings,
 ) -> Result<OpenAiContextManager, InferenceError> {
     let client_config = resolve_client_config(config);
-    let mut mgr = OpenAiContextManager::new(
-        context_name,
-        client_config,
-        system_prompt,
-        tool_allowlist,
-        tool_blocklist,
-    )
-    .await?;
+    let mut mgr =
+        OpenAiContextManager::new(context_name, client_config, system_prompt, tool_settings)
+            .await?;
     mgr.init_tools().await?;
     Ok(mgr)
 }
@@ -148,15 +163,14 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
                 .iter()
                 .find(|m| m.role == "system")
                 .map(|m| m.message.clone())
-                .unwrap_or_else(|| "You are a helpful AI assistant.".to_string());
+                .unwrap_or_else(|| session.default_system_prompt.clone());
 
             let new_ctx_name = OpenAiSession::generate_context_name();
             let mut mgr = create_initialized_context_manager(
                 &new_ctx_name,
                 config,
                 system_prompt,
-                meta.tool_allowlist.clone(),
-                meta.tool_blocklist.clone(),
+                session.default_tool_settings.clone(),
             )
             .await?;
             mgr.set_history(meta.messages);
@@ -274,21 +288,30 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
             let model_meta: ModelMetadata =
                 serde_json::from_value(value).map_err(InferenceError::from)?;
 
-            let params: OpenAiModelParameters = match model_meta.params {
-                ModelParameters::OpenAiApi { params } => params,
-                _ => {
-                    return Err(InferenceError::custom(
-                        "openai petal only supports ModelParameters::OpenAiApi",
-                    )
-                    .into());
-                }
-            };
+            let (params, default_tool_settings): (OpenAiModelParameters, ToolSettings) =
+                match model_meta.params {
+                    ModelParameters::OpenAiApi {
+                        params,
+                        tool_settings,
+                    } => (params, tool_settings),
+                    _ => {
+                        return Err(InferenceError::custom(
+                            "openai petal only supports ModelParameters::OpenAiApi",
+                        )
+                        .into());
+                    }
+                };
 
             // Verify API key is available in env or OS keyring.
             let _ = resolve_openai_api_key()?;
 
             let initial_ctx_name = OpenAiSession::generate_context_name();
-            let session = Arc::new(OpenAiSession::new(initial_ctx_name, params));
+            let session = Arc::new(OpenAiSession::new(
+                initial_ctx_name,
+                params,
+                model_meta.system_prompt,
+                default_tool_settings,
+            ));
 
             let mut registered_name = model_meta.model_name.clone();
             let mut suffix = 1usize;
@@ -392,15 +415,6 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
         let config = ctx.clone_config();
 
         Box::pin(async move {
-            let Types::Value(value) = payload else {
-                return Err(InferenceError::custom(
-                    "Expected Types::Value containing ModelContext payload",
-                )
-                .into());
-            };
-            let ctx_meta: ProtoModelContext =
-                serde_json::from_value(value).map_err(InferenceError::from)?;
-
             let active_model = (**current_model_name.load())
                 .clone()
                 .ok_or(InferenceError::NoActiveModel)?;
@@ -409,13 +423,15 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
                 .map(|e| Arc::clone(e.value()))
                 .ok_or_else(|| InferenceError::SessionNotFound(active_model.clone()))?;
 
+            let (system_prompt, tool_settings) =
+                resolve_model_context_input("context_create", payload, &session)?;
+
             let new_ctx_name = OpenAiSession::generate_context_name();
             let mgr = create_initialized_context_manager(
                 &new_ctx_name,
                 config,
-                ctx_meta.system_prompt,
-                ctx_meta.tool_allowlist,
-                ctx_meta.tool_blocklist,
+                system_prompt,
+                tool_settings,
             )
             .await?;
 
@@ -438,15 +454,6 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
         let config = ctx.clone_config();
 
         Box::pin(async move {
-            let Types::Value(value) = payload else {
-                return Err(InferenceError::custom(
-                    "Expected Types::Value containing ModelContext payload",
-                )
-                .into());
-            };
-            let ctx_meta: ProtoModelContext =
-                serde_json::from_value(value).map_err(InferenceError::from)?;
-
             let active_model = (**current_model_name.load())
                 .clone()
                 .ok_or(InferenceError::NoActiveModel)?;
@@ -455,13 +462,15 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
                 .map(|e| Arc::clone(e.value()))
                 .ok_or_else(|| InferenceError::SessionNotFound(active_model.clone()))?;
 
+            let (system_prompt, tool_settings) =
+                resolve_model_context_input("context_create_and_switch", payload, &session)?;
+
             let new_ctx_name = OpenAiSession::generate_context_name();
             let mgr = create_initialized_context_manager(
                 &new_ctx_name,
                 config,
-                ctx_meta.system_prompt,
-                ctx_meta.tool_allowlist,
-                ctx_meta.tool_blocklist,
+                system_prompt,
+                tool_settings,
             )
             .await?;
 

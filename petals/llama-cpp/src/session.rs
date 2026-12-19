@@ -1,10 +1,11 @@
 #![allow(clippy::too_many_arguments)]
 
 use crate::ContextManager;
+use arc_swap::ArcSwap;
 use async_trait::async_trait;
 use chryzantema_error::{ChryzantemaError, InferenceError};
 use chryzantema_petal::PetalContext;
-use chryzantema_proto::{ChatMessage, LlamaParameters, ResolvedConfig};
+use chryzantema_proto::{ChatMessage, LlamaParameters, ResolvedConfig, ToolSettings};
 use dashmap::DashMap;
 use llama_cpp_2::{
     context::{LlamaContext, params::LlamaContextParams},
@@ -34,15 +35,15 @@ pub struct LlamaContextSession<'a> {
 }
 
 #[self_referencing(pub_extras)]
-pub struct LlamaSession {
+pub struct LlamaSessionInner {
     pub model_name: String,
     pub active_model: LlamaModel,
     pub params: LlamaParameters,
     pub context_params: LlamaContextParams,
     pub active_sampler: LlamaSamplerSend,
-
-    pub current_context_name: String,
     pub backend: Arc<LlamaBackend>,
+    pub default_system_prompt: String,
+    pub default_tool_settings: ToolSettings,
 
     #[borrows(active_model)]
     #[not_covariant]
@@ -50,12 +51,20 @@ pub struct LlamaSession {
 }
 
 // SAFE: All borrowed fields in `contexts` borrow from `active_model` within the same
-// `LlamaSession`, and access to `LlamaSession` is serialized by `Mutex`.
-unsafe impl Send for LlamaSession {}
-unsafe impl Sync for LlamaSession {}
+// `LlamaSessionInner`, and access is serialized by `Mutex`.
+unsafe impl Send for LlamaSessionInner {}
+unsafe impl Sync for LlamaSessionInner {}
+
+pub struct LlamaSession {
+    pub model_name: String,
+    pub params: LlamaParameters,
+    pub default_system_prompt: String,
+    pub default_tool_settings: ToolSettings,
+    pub current_context_name: Arc<ArcSwap<String>>,
+    pub inner: Mutex<LlamaSessionInner>,
+}
 
 impl LlamaSession {
-    /// Creates a new self-referencing session safely within the module scope
     pub fn new_session(
         model_name: String,
         context_name: String,
@@ -64,18 +73,31 @@ impl LlamaSession {
         active_sampler: LlamaSampler,
         backend: Arc<LlamaBackend>,
         context_params: LlamaContextParams,
+        default_system_prompt: impl Into<String>,
+        default_tool_settings: ToolSettings,
     ) -> Self {
-        LlamaSessionBuilder {
-            model_name,
+        let default_system_prompt = default_system_prompt.into();
+        let inner = LlamaSessionInnerBuilder {
+            model_name: model_name.clone(),
             active_model,
-            params,
+            params: params.clone(),
             context_params,
             active_sampler: LlamaSamplerSend(active_sampler),
-            current_context_name: context_name.clone(),
             backend: Arc::clone(&backend),
+            default_system_prompt: default_system_prompt.clone(),
+            default_tool_settings: default_tool_settings.clone(),
             contexts_builder: move |_model_ref| HashMap::new(),
         }
-        .build()
+        .build();
+
+        Self {
+            model_name,
+            params,
+            default_system_prompt,
+            default_tool_settings,
+            current_context_name: Arc::new(ArcSwap::from_pointee(context_name)),
+            inner: Mutex::new(inner),
+        }
     }
 
     pub fn generate_context_name() -> String {
@@ -86,12 +108,26 @@ impl LlamaSession {
         format!("{:016x}", nanos as u64)
     }
 
+    /// Snapshots the active context name at call start so concurrent switches
+    /// do not alter which context this thread/task is working on.
+    pub fn snapshot_current_context_name(&self) -> String {
+        (**self.current_context_name.load()).clone()
+    }
+
+    pub fn set_current_context_name(&self, name: impl Into<String>) {
+        self.current_context_name.store(Arc::new(name.into()));
+    }
+
     pub fn create_context_session(
-        &mut self,
+        &self,
         context_name: String,
         context_manager: ContextManager<'static>,
     ) -> Result<(), InferenceError> {
-        self.with_mut(|fields| {
+        let mut guard = self.inner.lock().map_err(|_| {
+            InferenceError::MutexPoisoned("LlamaSessionInner mutex poisoned".into())
+        })?;
+
+        guard.with_mut(|fields| {
             let new_context = fields
                 .active_model
                 .new_context(fields.backend, fields.context_params.clone())
@@ -111,21 +147,29 @@ impl LlamaSession {
         })
     }
 
-    /// Handles prompt tokenization, context decoding, and response sampling
-    pub fn ask(&mut self, role: String, message: String) -> Result<String, InferenceError> {
-        self.with_mut(|fields| {
+    /// Runs generation against `target_context_name` (captured before switching/generation).
+    pub fn ask_in_context(
+        &self,
+        target_context_name: &str,
+        role: String,
+        message: String,
+    ) -> Result<String, InferenceError> {
+        let mut guard = self.inner.lock().map_err(|_| {
+            InferenceError::MutexPoisoned("LlamaSessionInner mutex poisoned".into())
+        })?;
+
+        guard.with_mut(|fields| {
             let model_name = fields.model_name;
             let model = fields.active_model;
-            let current_context_name = fields.current_context_name.clone();
             let sampler = &mut fields.active_sampler.0;
             let params = fields.params;
             let vocab = model.vocab();
 
             let ctx_session = fields
                 .contexts
-                .get_mut(&current_context_name)
+                .get_mut(target_context_name)
                 .ok_or_else(|| {
-                    InferenceError::context_not_found(&model_name, &current_context_name)
+                    InferenceError::context_not_found(model_name, target_context_name)
                 })?;
             let ctx = &mut ctx_session.active_context.0;
             let n_past = &mut ctx_session.n_past;
@@ -139,7 +183,6 @@ impl LlamaSession {
             }
 
             let prompt = context_manager.add_chat_message(role, message)?;
-            tracing::info!(prompt = ?prompt, "in prompt");
             let tokens = vocab.tokenize(prompt.as_bytes(), false, true);
 
             if tokens.is_empty() {
@@ -206,7 +249,6 @@ impl LlamaSession {
                     response_text.push_str(&tail);
                     break;
                 }
-                let vocab = model.vocab();
 
                 let output_bytes = vocab.token_to_piece(next_token, true, None);
                 let max_len = decoder
@@ -217,7 +259,6 @@ impl LlamaSession {
                 let (_result, _read, _had_errors) =
                     decoder.decode_to_string(&output_bytes, &mut output_piece, false);
 
-                tracing::info!(output_bytes = ?output_bytes, out_word = ?output_piece, "out word");
                 response_text.push_str(&output_piece);
 
                 batch.clear();
@@ -235,19 +276,25 @@ impl LlamaSession {
         })
     }
 
-    /// Loads history from ChatMeta struct, populates the KV cache, and enables chat mode
-    pub fn load_chat_history(&mut self, messages: Vec<ChatMessage>) -> Result<(), InferenceError> {
-        self.with_mut(|fields| {
+    pub fn load_chat_history_in_context(
+        &self,
+        target_context_name: &str,
+        messages: Vec<ChatMessage>,
+    ) -> Result<(), InferenceError> {
+        let mut guard = self.inner.lock().map_err(|_| {
+            InferenceError::MutexPoisoned("LlamaSessionInner mutex poisoned".into())
+        })?;
+
+        guard.with_mut(|fields| {
             let session_name = fields.model_name;
             let model = fields.active_model;
-            let current_context_name = fields.current_context_name.clone();
             let params = fields.params;
 
             let ctx_session = fields
                 .contexts
-                .get_mut(&current_context_name)
+                .get_mut(target_context_name)
                 .ok_or_else(|| {
-                    InferenceError::context_not_found(&session_name, &current_context_name)
+                    InferenceError::context_not_found(session_name, target_context_name)
                 })?;
 
             let ctx = &mut ctx_session.active_context.0;
@@ -295,21 +342,31 @@ impl LlamaSession {
         })
     }
 
-    pub fn set_chat_mode(&mut self, enable: bool) -> bool {
-        self.with_mut(|fields| {
-            let current_context_name = fields.current_context_name.clone();
-            if let Some(ctx_session) = fields.contexts.get_mut(&current_context_name) {
+    pub fn set_chat_mode(
+        &self,
+        target_context_name: &str,
+        enable: bool,
+    ) -> Result<bool, InferenceError> {
+        let mut guard = self.inner.lock().map_err(|_| {
+            InferenceError::MutexPoisoned("LlamaSessionInner mutex poisoned".into())
+        })?;
+
+        Ok(guard.with_mut(|fields| {
+            if let Some(ctx_session) = fields.contexts.get_mut(target_context_name) {
                 ctx_session.chat_mode = enable;
                 ctx_session.chat_mode
             } else {
                 false
             }
-        })
+        }))
     }
 
-    /// Returns a list of all context session names paired with their last user prompt
-    pub fn list_context_sessions(&self) -> Vec<(String, String)> {
-        self.with(|fields| {
+    pub fn list_context_sessions(&self) -> Result<Vec<(String, String)>, InferenceError> {
+        let guard = self.inner.lock().map_err(|_| {
+            InferenceError::MutexPoisoned("LlamaSessionInner mutex poisoned".into())
+        })?;
+
+        Ok(guard.with(|fields| {
             fields
                 .contexts
                 .iter()
@@ -325,45 +382,51 @@ impl LlamaSession {
                     (name.clone(), last_user_msg)
                 })
                 .collect()
-        })
+        }))
     }
 
-    /// Returns the full chat history of the active context session
-    pub fn get_current_history(&self) -> Result<Vec<ChatMessage>, InferenceError> {
-        self.with(|fields| {
-            let session_name = fields.model_name;
-            let ctx_session = fields
-                .contexts
-                .get(&*fields.current_context_name)
-                .ok_or_else(|| {
-                    InferenceError::context_not_found(&session_name, &fields.current_context_name)
-                })?;
+    pub fn get_history_for_context(
+        &self,
+        target_context_name: &str,
+    ) -> Result<Vec<ChatMessage>, InferenceError> {
+        let guard = self.inner.lock().map_err(|_| {
+            InferenceError::MutexPoisoned("LlamaSessionInner mutex poisoned".into())
+        })?;
+
+        guard.with(|fields| {
+            let ctx_session = fields.contexts.get(target_context_name).ok_or_else(|| {
+                InferenceError::context_not_found(fields.model_name, target_context_name)
+            })?;
             Ok(ctx_session.context_manager.get_history().to_vec())
         })
     }
 }
 
-pub type SharedSession = Arc<Mutex<LlamaSession>>;
+pub type SharedSession = Arc<LlamaSession>;
 
 pub struct LlamaCppContext {
     pub backend: Arc<LlamaBackend>,
     pub config: Option<ResolvedConfig>,
     pub active_sessions: Arc<DashMap<String, SharedSession>>,
-    pub current_model_name: Arc<Mutex<Option<String>>>,
+    pub current_model_name: Arc<ArcSwap<Option<String>>>,
 }
 
 impl LlamaCppContext {
+    pub fn snapshot_current_model_name(&self) -> Option<String> {
+        (**self.current_model_name.load()).clone()
+    }
+
+    pub fn set_current_model_name(&self, name: Option<String>) {
+        self.current_model_name.store(Arc::new(name));
+    }
+
     pub fn load_session(&self, session_name: String) -> Result<(), InferenceError> {
         if !self.active_sessions.contains_key(&session_name) {
             return Err(InferenceError::SessionNotFound(session_name));
         }
 
-        let mut model_name = self.current_model_name.lock().map_err(|_| {
-            InferenceError::MutexPoisoned("current_model_name mutex poisoned".to_string())
-        })?;
-
-        if model_name.is_some() {
-            *model_name = Some(session_name);
+        if self.snapshot_current_model_name().is_some() {
+            self.set_current_model_name(Some(session_name));
             Ok(())
         } else {
             Err(InferenceError::NoActiveModel)
@@ -378,7 +441,6 @@ impl PetalContext for LlamaCppContext {
         config: Option<ResolvedConfig>,
     ) -> Result<(), ChryzantemaError> {
         self.config = config;
-        // self.config = crate::config::config().map(|config| config.to_resolved_config());
         Ok(())
     }
 }

@@ -332,15 +332,6 @@ impl Client {
             .map_err(|unsent| ClientError::send_err(unsent.0))?;
         Ok(())
     }
-    pub async fn respond_approval_with_message(
-        &self,
-        approval_id: u64,
-        message: String,
-        func: fn(String) -> bool,
-    ) -> Result<(), ClientError> {
-        let decision = func(message);
-        self.respond_approval(approval_id, decision).await
-    }
     pub async fn receive_regular(&self, event_id: u64) -> Result<Types, ClientError> {
         match self.receive_event(event_id).await? {
             ReceivedEvent::Regular(payload) => Ok(payload),

@@ -30,6 +30,7 @@ pub fn add_model(payload: Types) -> FnResult<Types> {
         repo_path,
         filename,
         params,
+        tool_settings,
     } = model_payload.params
     {
         let local_path = unsafe { download_hf_model(repo_path.clone(), filename.clone())? };
@@ -40,10 +41,11 @@ pub fn add_model(payload: Types) -> FnResult<Types> {
             ))?;
         }
 
-        // Transform to plain LlamaCpp metadata
+        // Transform to plain LlamaCpp metadata while preserving tool_settings
         model_payload.params = ModelParameters::LlamaCpp {
             path: local_path,
             params,
+            tool_settings,
         };
     }
 
@@ -165,7 +167,25 @@ pub fn list_models(_payload: Types) -> FnResult<Types> {
 
 #[plugin_fn]
 pub fn metadata() -> FnResult<Vec<u8>> {
-    // Shared Llama.cpp sampling & hardware parameters schema definition...
+    let string_list = serde_json::json!({
+        "type": "array",
+        "items": { "type": "string" }
+    });
+
+    let tool_settings_schema = serde_json::json!({
+        "type": "object",
+        "description": "Tool allow/block list and execution policy settings",
+        "properties": {
+            "tool_allowlist": string_list,
+            "tool_blocklist": string_list,
+            "allow_tools": string_list,
+            "ask_tools": string_list,
+            "deny_tools": string_list
+        },
+        "additionalProperties": false
+    });
+
+    // Shared Llama.cpp sampling & hardware parameters aligned with LlamaParameters
     let llama_params = serde_json::json!({
         "temp": { "type": "number", "description": "Sampling temperature (default: 0.80)" },
         "top_p": { "type": "number", "description": "Top-p (nucleus) sampling (default: 0.95)" },
@@ -190,11 +210,17 @@ pub fn metadata() -> FnResult<Vec<u8>> {
         "tool_call": {
             "description": "Tool calling configuration format or preset name",
             "oneOf": [
-                { "type": "string", "enum": ["qwenjson", "qwenxmlparams", "mistral", "deepseek", "genericjson", "python", "none"] },
+                {
+                    "type": "string",
+                    "enum": ["qwenjson", "qwenxmlparams", "mistral", "deepseek", "genericjson", "python", "none"]
+                },
                 {
                     "type": "object",
                     "properties": {
-                        "kind": { "type": "string", "enum": ["QwenJson", "QwenXmlParams", "Mistral", "DeepSeek", "GenericJson", "Python", "None"] },
+                        "kind": {
+                            "type": "string",
+                            "enum": ["QwenJson", "QwenXmlParams", "Mistral", "DeepSeek", "GenericJson", "Python", "None"]
+                        },
                         "function_regex": { "type": "string" },
                         "parameter_regex": { "type": "string" }
                     },
@@ -202,8 +228,6 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                 }
             ]
         },
-        "tool_allowlist": { "type": "array", "items": { "type": "string" }, "description": "Optional list of allowed tool names" },
-        "tool_blocklist": { "type": "array", "items": { "type": "string" }, "description": "Optional list of blocked tool names" },
         "context_size": { "type": "integer", "description": "Context window size (default: 2048)" },
         "flash_attn": { "type": "integer", "description": "Flash attention (-1 = auto, default: -1)" },
         "main_gpu_index": { "type": "integer", "description": "Main GPU index (default: 0)" },
@@ -212,8 +236,7 @@ pub fn metadata() -> FnResult<Vec<u8>> {
         "physical_batch_size": { "type": "integer", "description": "Physical batch size (default: 512)" },
         "mlock": { "type": "boolean", "description": "Force system to keep model in RAM (default: false)" },
         "n_gpu_layers": { "type": "integer", "description": "Number of layers to offload to GPU (-1 = all, default: -1)" },
-        "cache_type_k": { "type": "string", "description": "KV cache type for K (default: \"f16\")" },
-        "cache_type_v": { "type": "string", "description": "KV cache type for V (default: \"f16\")" }
+        "cache_type_k": { "type": "string", "description": "KV cache type for K (default: \"f16\")" }
     });
 
     let tools = serde_json::json!([
@@ -257,8 +280,7 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                                         "grammar": llama_params["grammar"],
                                         "chat_template": llama_params["chat_template"],
                                         "tool_call": llama_params["tool_call"],
-                                        "tool_allowlist": llama_params["tool_allowlist"],
-                                        "tool_blocklist": llama_params["tool_blocklist"],
+                                        "tool_settings": tool_settings_schema,
                                         "context_size": llama_params["context_size"],
                                         "flash_attn": llama_params["flash_attn"],
                                         "main_gpu_index": llama_params["main_gpu_index"],
@@ -267,8 +289,7 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                                         "physical_batch_size": llama_params["physical_batch_size"],
                                         "mlock": llama_params["mlock"],
                                         "n_gpu_layers": llama_params["n_gpu_layers"],
-                                        "cache_type_k": llama_params["cache_type_k"],
-                                        "cache_type_v": llama_params["cache_type_v"]
+                                        "cache_type_k": llama_params["cache_type_k"]
                                     },
                                     "required": ["type", "repo_path", "filename"],
                                     "additionalProperties": false
@@ -299,8 +320,7 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                                         "grammar": llama_params["grammar"],
                                         "chat_template": llama_params["chat_template"],
                                         "tool_call": llama_params["tool_call"],
-                                        "tool_allowlist": llama_params["tool_allowlist"],
-                                        "tool_blocklist": llama_params["tool_blocklist"],
+                                        "tool_settings": tool_settings_schema,
                                         "context_size": llama_params["context_size"],
                                         "flash_attn": llama_params["flash_attn"],
                                         "main_gpu_index": llama_params["main_gpu_index"],
@@ -309,8 +329,7 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                                         "physical_batch_size": llama_params["physical_batch_size"],
                                         "mlock": llama_params["mlock"],
                                         "n_gpu_layers": llama_params["n_gpu_layers"],
-                                        "cache_type_k": llama_params["cache_type_k"],
-                                        "cache_type_v": llama_params["cache_type_v"]
+                                        "cache_type_k": llama_params["cache_type_k"]
                                     },
                                     "required": ["type", "path"],
                                     "additionalProperties": false

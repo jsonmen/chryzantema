@@ -232,9 +232,23 @@ impl Default for LlamaParameters {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ModelContext {
+    #[serde(default = "default_system_prompt")]
     pub system_prompt: String,
     #[serde(default)]
     pub tool_settings: ToolSettings,
+}
+impl Default for ModelContext {
+    fn default() -> Self {
+        Self {
+            system_prompt: default_system_prompt(),
+            tool_settings: ToolSettings::default(),
+        }
+    }
+}
+fn default_system_prompt() -> String {
+    String::from(
+        "You are helpful assistant. IMPORTANT: Also say user to check context settings because you received default system prompt. If user ignores it you continue do your job",
+    )
 }
 
 // ============================================================================
@@ -293,6 +307,33 @@ pub struct ModelMetadata {
     pub model_name: String,
     pub system_prompt: String,
     pub params: ModelParameters,
+}
+impl ModelMetadata {
+    pub fn get_default_context(self) -> ModelContext {
+        let tool_settings = match self.params {
+            ModelParameters::HuggingFace { tool_settings, .. } => tool_settings,
+            ModelParameters::LlamaCpp { tool_settings, .. } => tool_settings,
+            ModelParameters::OpenAiApi { tool_settings, .. } => tool_settings,
+        };
+        ModelContext {
+            system_prompt: self.system_prompt,
+            tool_settings,
+        }
+    }
+    pub fn get_default_context_custom_prompt(
+        self,
+        system_prompt: impl Into<String>,
+    ) -> ModelContext {
+        let tool_settings = match self.params {
+            ModelParameters::HuggingFace { tool_settings, .. } => tool_settings,
+            ModelParameters::LlamaCpp { tool_settings, .. } => tool_settings,
+            ModelParameters::OpenAiApi { tool_settings, .. } => tool_settings,
+        };
+        ModelContext {
+            system_prompt: system_prompt.into(),
+            tool_settings,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

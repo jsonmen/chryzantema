@@ -33,18 +33,14 @@ impl ClientConfig {
 
 impl Default for ClientConfig {
     fn default() -> Self {
-        let default_inference = if cfg!(llama_cpp) && !cfg!(openai_api) {
-            String::from("llama-cpp")
-        } else {
-            String::from("openai-api")
-        };
         Self {
             event_channel_size: 128,
             stream_channel_size: 64,
             event_cache_size: 128,
             event_ttl_sec: 600,
             concurrent_streams: 5,
-            default_inference,
+            // change to llama-cpp if you selected llama-cpp as your inference
+            default_inference: String::from("openai-api"),
             chat_manager_petal: String::from("chat_manager"),
             model_manager_petal: String::from("model_manager"),
         }

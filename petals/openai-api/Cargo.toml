@@ -3,9 +3,6 @@ name = "openai-api"
 version.workspace = true
 edition.workspace = true
 
-[lints]
-workspace = true
-
 [dependencies]
 chryzantema-config.workspace = true
 chryzantema-sem.workspace = true

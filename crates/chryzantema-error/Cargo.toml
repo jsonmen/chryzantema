@@ -3,9 +3,6 @@ name = "chryzantema-error"
 version.workspace = true
 edition.workspace = true
 
-[lints]
-workspace = true
-
 [features]
 petal-error = []
 inference-error = ["dep:minijinja", "dep:regex", "communication-error"]

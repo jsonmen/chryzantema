@@ -3,9 +3,6 @@ name = "chryzantema-hdk"
 version.workspace = true
 edition.workspace = true
 
-[lints]
-workspace = true
-
 [dependencies]
 tokio.workspace = true
 moka.workspace = true

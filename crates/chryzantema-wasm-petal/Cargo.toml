@@ -3,9 +3,6 @@ name = "chryzantema-wasm-petal"
 version.workspace = true
 edition.workspace = true
 
-[lints]
-workspace = true
-
 [dependencies]
 # Internal workspace dependencies
 chryzantema-config.workspace = true

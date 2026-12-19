@@ -3,9 +3,6 @@ name = "chryzantema-sem"
 version.workspace = true
 edition.workspace = true
 
-[lints]
-workspace = true
-
 [dependencies]
 tokio.workspace = true
 serde.workspace = true

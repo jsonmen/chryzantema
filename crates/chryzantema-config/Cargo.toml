@@ -3,9 +3,6 @@ name = "chryzantema-config"
 version.workspace = true
 edition.workspace = true
 
-[lints]
-workspace = true
-
 [dependencies]
 chryzantema-error = { workspace = true, features = ["chryzantema-error", "client-error"] }
 chryzantema-proto = {workspace = true, features = ["petal-config"]}

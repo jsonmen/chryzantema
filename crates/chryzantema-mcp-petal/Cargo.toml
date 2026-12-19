@@ -3,9 +3,6 @@ name = "chryzantema-mcp-petal"
 version.workspace = true
 edition.workspace = true
 
-[lints]
-workspace = true
-
 [dependencies]
 tokio.workspace = true
 dashmap.workspace = true

@@ -124,7 +124,7 @@ pub fn metadata() -> FnResult<Vec<u8>> {
                         },
                         "searxng_url": {
                             "type": "string",
-                            "description": "The URL of the SearXNG instance (e.g., 'http://127.0.0.1:8080/search'). Defaults to 'http://127.0.0.1:8080/search' if not provided."
+                            "description": "The URL of the SearXNG instance (e.g., 'http://127.0.0.1:8888/search'). Defaults to 'http://127.0.0.1:8888/search' if not provided."
                         }
                     },
                     "required": ["query"],

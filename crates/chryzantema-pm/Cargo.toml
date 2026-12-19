@@ -3,9 +3,6 @@ name = "chryzantema-pm"
 version.workspace = true
 edition.workspace = true
 
-[lints]
-workspace = true
-
 [dependencies]
 # Internal workspace dependencies
 chryzantema-traits.workspace = true

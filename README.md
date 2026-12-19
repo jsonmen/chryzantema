@@ -106,38 +106,79 @@ In repl:
 
 ---
 
-## 📦 Installation & Setup
+## Installation
 
-> **Note:** Linux is currently the only supported platform.
+The quickest install is the prebuilt **`openai-inference`** binary (~35 MiB), which works with OpenAI-compatible endpoints (including Ollama and standalone `llama.cpp` servers) without bundling CUDA:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jsonmen/chryzantema/main/install.sh | sh
+
+```
+
+Custom install directory:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jsonmen/chryzantema/main/install.sh | sh -s -- --dir /usr/local/bin
+
+```
+
+### NixOS / Flakes
+
+Add the flake input and enable the module (defaults to `openai-inference` for fast builds; `llama-cpp-inference` CPU/CUDA remain opt-in):
+
+```nix
+{
+  inputs.chryzantema.url = "github:jsonmen/chryzantema";
+
+  outputs = { self, nixpkgs, chryzantema, ... }: {
+    nixosConfigurations.your-host = nixpkgs.lib.nixosSystem {
+      modules = [
+        chryzantema.nixosModules.default
+        {
+          programs.chryzantema = {
+            enable = true;
+            backend = "openai-inference"; # or "llama-cpp-inference"
+            withCuda = false;             # only used with llama-cpp-inference
+          };
+        }
+      ];
+    };
+  };
+}
+
+```
+
+Or run directly without installing:
+
+```bash
+nix run github:jsonmen/chryzantema
+
+```
+
+---
+
+## 📦 Build
+
+> **Note:** Linux is currently the only supported platform. Prebuilt CI releases only ship `openai-inference`; embedded `llama-cpp-inference` builds (~1 GiB with CUDA) are meant to be built locally.
 
 1. **Clone the repository:**
+
 ```bash
-git clone [https://github.com/jsonmen/chryzantema.git](https://github.com/jsonmen/chryzantema.git)
+git clone https://github.com/jsonmen/chryzantema.git
 cd chryzantema
 
 ```
 
-### Option 1: Nix (Recommended)
+2. **Build or install with Nix:**
 
 ```bash
-# Install binary directly
-nix profile install .#chryzantema
+# Default (openai-inference)
+nix build .#chryzantema-openai
+nix profile install .#chryzantema-openai
 
-# Or build locally
-nix build .#chryzantema
-
-```
-
-### Option 2: Cargo
-
-**Prerequisites:** Rust toolchain (`cargo`, `rustc`), CUDA, and standard C/C++ build tools. (or you can just install nix and everything will work out of the box 😏).
-
-```bash
-# Install binary
-cargo install --path . --bin chryzantema
-
-# Or build release binary locally
-cargo build --release --bin chryzantema
+# Opt-in embedded llama.cpp (heavy)
+nix build .#chryzantema-cpu
+nix build .#chryzantema-cuda
 
 ```
 

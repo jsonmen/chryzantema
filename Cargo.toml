@@ -22,22 +22,22 @@ members = ["crates/chryzantema", "crates/chryzantema-config",
 resolver = "2"
 
 [workspace.dependencies]
-chryzantema = { path = "crates/chryzantema", version = "0.4.0" }
-chryzantema-config = { path = "crates/chryzantema-config", version = "0.4.0" }
-chryzantema-core = { path = "crates/chryzantema-core", version = "0.4.0" }
-chryzantema-petal = { path = "crates/chryzantema-petal", version = "0.4.0" }
-chryzantema-pm = { path = "crates/chryzantema-pm", version = "0.4.0" }
-chryzantema-proto = { path = "crates/chryzantema-proto", version = "0.4.0" }
-chryzantema-traits = { path = "crates/chryzantema-traits", version = "0.4.0" }
-chryzantema-types = { path = "crates/chryzantema-types", version = "0.4.0" }
-chryzantema-wasm-petal = { path = "crates/chryzantema-wasm-petal", version = "0.4.0" }
-chryzantema-error = { path = "crates/chryzantema-error", version = "0.4.0" }
-chryzantema-sem = { path = "crates/chryzantema-sem", version = "0.4.0" }
-chryzantema-functions = { path = "crates/chryzantema-functions", version = "0.4.0" }
-chryzantema-hdk = { path = "crates/chryzantema-hdk", version = "0.4.0" }
-chryzantema-mcp-petal = { path = "crates/chryzantema-mcp-petal", version = "0.4.0" }
-llama-cpp = { path = "petals/llama-cpp", version = "0.4.0" }
-openai-api = { path = "petals/openai-api", version = "0.4.0" }
+chryzantema = { path = "crates/chryzantema", version = "0.5.0" }
+chryzantema-config = { path = "crates/chryzantema-config", version = "0.5.0" }
+chryzantema-core = { path = "crates/chryzantema-core", version = "0.5.0" }
+chryzantema-petal = { path = "crates/chryzantema-petal", version = "0.5.0" }
+chryzantema-pm = { path = "crates/chryzantema-pm", version = "0.5.0" }
+chryzantema-proto = { path = "crates/chryzantema-proto", version = "0.5.0" }
+chryzantema-traits = { path = "crates/chryzantema-traits", version = "0.5.0" }
+chryzantema-types = { path = "crates/chryzantema-types", version = "0.5.0" }
+chryzantema-wasm-petal = { path = "crates/chryzantema-wasm-petal", version = "0.5.0" }
+chryzantema-error = { path = "crates/chryzantema-error", version = "0.5.0" }
+chryzantema-sem = { path = "crates/chryzantema-sem", version = "0.5.0" }
+chryzantema-functions = { path = "crates/chryzantema-functions", version = "0.5.0" }
+chryzantema-hdk = { path = "crates/chryzantema-hdk", version = "0.5.0" }
+chryzantema-mcp-petal = { path = "crates/chryzantema-mcp-petal", version = "0.5.0" }
+llama-cpp = { path = "petals/llama-cpp", version = "0.5.0" }
+openai-api = { path = "petals/openai-api", version = "0.5.0" }
 
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154" }
@@ -72,5 +72,5 @@ arc-swap = { version = "1.9.5" }
 http = { version = "1.6.0" }
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"

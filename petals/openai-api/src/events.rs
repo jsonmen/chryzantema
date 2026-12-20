@@ -9,7 +9,7 @@ use chryzantema_proto::{
 };
 use chryzantema_types::Types;
 use dashmap::mapref::entry::Entry;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::Arc;
 
 fn resolve_client_config(config: Option<ResolvedConfig>) -> ClientConfig {
@@ -330,7 +330,7 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
 
             current_model_name.store(Arc::new(Some(registered_name.clone())));
 
-            Ok(Types::Value(json!({ "session_name": registered_name })))
+            Ok(Types::Value(serde_json::Value::String(registered_name)))
         })
     });
 
@@ -403,7 +403,8 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
         Box::pin(async move {
             require_trigger("model_active_get", &payload)?;
             let active: Option<String> = (**current_model_name.load()).clone();
-            Ok(Types::Value(json!({ "active_model": active })))
+            let payload = serde_json::to_value(active).map_err(InferenceError::from)?;
+            Ok(Types::Value(payload))
         })
     });
 
@@ -442,7 +443,7 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
                 session.set_current_context_name(new_ctx_name.clone());
             }
 
-            Ok(Types::Value(json!({ "context_name": new_ctx_name })))
+            Ok(Types::Value(serde_json::Value::String(new_ctx_name)))
         })
     });
 
@@ -478,7 +479,7 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
             session.contexts.insert(new_ctx_name.clone(), ctx_session);
             session.set_current_context_name(new_ctx_name.clone());
 
-            Ok(Types::Value(json!({ "context_name": new_ctx_name })))
+            Ok(Types::Value(serde_json::Value::String(new_ctx_name)))
         })
     });
 
@@ -610,7 +611,7 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
                 Value::String(active_ctx)
             };
 
-            Ok(Types::Value(json!({ "active_context": value })))
+            Ok(Types::Value(value))
         })
     });
 }

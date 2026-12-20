@@ -276,6 +276,7 @@
               stdenv.cc
               pkgs.pkg-config
               pkgs.cmake
+              pkgs.nodejs
               rustToolchain
               cuda.cuda_nvcc
             ];

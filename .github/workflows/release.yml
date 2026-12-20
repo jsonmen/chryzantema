@@ -1,0 +1,26 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-openai:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32.1.1
+      - run: nix build .#chryzantema-openai --out-link result
+      - run: |
+          mkdir -p dist
+          tar -czf "dist/chryzantema-${GITHUB_REF_NAME}-x86_64-linux-openai.tar.gz" -C result/bin .
+          sha256sum dist/* > dist/SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt

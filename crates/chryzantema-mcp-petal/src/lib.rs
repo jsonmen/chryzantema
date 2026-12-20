@@ -1,25 +1,32 @@
 mod mcp_config;
 mod utils;
+
 use async_trait::async_trait;
 use chryzantema_config::CORE_VERSION;
 use chryzantema_error::ChryzantemaError;
 use chryzantema_proto::{PetalConfig, PetalMetadata, ResolvedConfig};
 use chryzantema_traits::DynamicPetal;
 use chryzantema_types::Types;
-pub use mcp_config::{McpConfig, ServerEntry};
+pub use mcp_config::{McpConfig, RemoteServer, ServerEntry, StdioServer};
 use rmcp::{
     ServiceExt,
     model::{
         CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation, ProtocolVersion,
     },
     service::{RoleClient, RunningService},
-    transport::TokioChildProcess,
+    transport::{
+        StreamableHttpClientTransport, TokioChildProcess,
+        streamable_http_client::StreamableHttpClientTransportConfig,
+    },
 };
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::process::Command;
 use utils::extract_tool_text;
-pub use utils::{fetch_mcp_servers, petal_metadata_from_tools};
+pub use utils::{
+    expand_env_vars, fetch_mcp_servers, petal_metadata_from_tools, resolve_servers_env,
+};
 
 pub struct McpPetal {
     pub name: String,
@@ -29,11 +36,42 @@ pub struct McpPetal {
 }
 
 impl McpPetal {
-    /// Connects to a child MCP server, fetches its tools, and builds `PetalMetadata`.
+    /// Connects to a stdio or remote MCP server, fetches its tools, and builds `PetalMetadata`.
     pub async fn run_server(
         name: &str,
-        server_entry: ServerEntry,
+        mut server_entry: ServerEntry,
     ) -> Result<Self, ChryzantemaError> {
+        match &mut server_entry {
+            ServerEntry::Stdio(stdio) => {
+                if stdio.disabled {
+                    return Err(ChryzantemaError::Custom(format!(
+                        "MCP server '{name}' is disabled"
+                    )));
+                }
+                stdio.command = expand_env_vars(&stdio.command, name, "command")?;
+                for arg in &mut stdio.args {
+                    *arg = expand_env_vars(arg, name, "args")?;
+                }
+                if let Some(dir) = &mut stdio.cwd {
+                    *dir = expand_env_vars(dir, name, "cwd")?;
+                }
+                for (k, v) in &mut stdio.env {
+                    *v = expand_env_vars(v, name, &format!("env.{k}"))?;
+                }
+            }
+            ServerEntry::Remote(remote) => {
+                if remote.disabled {
+                    return Err(ChryzantemaError::Custom(format!(
+                        "MCP server '{name}' is disabled"
+                    )));
+                }
+                remote.url = expand_env_vars(&remote.url, name, "url")?;
+                for (k, v) in &mut remote.headers {
+                    *v = expand_env_vars(v, name, &format!("headers.{k}"))?;
+                }
+            }
+        }
+
         let service = Self::connect_service(name, &server_entry).await?;
         let tools = service.list_all_tools().await.map_err(|e| {
             ChryzantemaError::Custom(format!("Failed to list MCP tools for '{name}': {e}"))
@@ -59,12 +97,57 @@ impl McpPetal {
         )
         .with_protocol_version(ProtocolVersion::V_2026_07_28);
 
-        let mut cmd = Command::new(&server_entry.command);
-        cmd.args(&server_entry.args).envs(&server_entry.env);
+        match server_entry {
+            ServerEntry::Stdio(stdio) => {
+                let mut cmd = Command::new(&stdio.command);
+                cmd.args(&stdio.args).envs(&stdio.env);
+                if let Some(cwd) = &stdio.cwd {
+                    cmd.current_dir(cwd);
+                }
 
-        let transport = TokioChildProcess::new(cmd)?;
-        let service = config.serve(transport).await?;
-        Ok(service)
+                let transport = TokioChildProcess::new(cmd)?;
+                let service = config.serve(transport).await?;
+                Ok(service)
+            }
+            ServerEntry::Remote(remote) => {
+                if let Some(kind) = remote.kind.as_deref() {
+                    match kind.to_ascii_lowercase().as_str() {
+                        "http" | "streamable-http" | "streamable_http" => {}
+                        other => {
+                            return Err(ChryzantemaError::Custom(format!(
+                                "Unsupported remote MCP transport '{other}' for server '{name}'"
+                            )));
+                        }
+                    }
+                }
+
+                let mut transport_config =
+                    StreamableHttpClientTransportConfig::with_uri(remote.url.as_str());
+
+                if !remote.headers.is_empty() {
+                    let mut headers_map = HashMap::with_capacity(remote.headers.len());
+                    for (k, v) in &remote.headers {
+                        let name =
+                            http::header::HeaderName::from_bytes(k.as_bytes()).map_err(|e| {
+                                ChryzantemaError::Custom(format!(
+                                    "Invalid HTTP header name '{k}' for MCP server '{name}': {e}"
+                                ))
+                            })?;
+                        let val = http::header::HeaderValue::from_str(v).map_err(|e| {
+                            ChryzantemaError::Custom(format!(
+                                "Invalid HTTP header value for '{k}' on MCP server '{name}': {e}"
+                            ))
+                        })?;
+                        headers_map.insert(name, val);
+                    }
+                    transport_config.custom_headers = headers_map;
+                }
+
+                let transport = StreamableHttpClientTransport::from_config(transport_config);
+                let service = config.serve(transport).await?;
+                Ok(service)
+            }
+        }
     }
 }
 

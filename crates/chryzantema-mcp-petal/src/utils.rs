@@ -1,4 +1,4 @@
-use crate::{McpConfig, ServerEntry};
+use crate::{McpConfig, RemoteServer, ServerEntry, StdioServer};
 use chryzantema_error::ChryzantemaError;
 use chryzantema_proto::{EventDescription, PetalMetadata, PropertyDescription};
 use rmcp::model::{ContentBlock, Tool};
@@ -27,14 +27,102 @@ pub async fn fetch_mcp_servers<P: AsRef<Path>>(
         return Ok(HashMap::new());
     }
 
-    let config: McpConfig = serde_json::from_str(&raw_json).map_err(|e| {
+    let mut config: McpConfig = serde_json::from_str(&raw_json).map_err(|e| {
         ChryzantemaError::Custom(format!(
             "Failed to deserialize MCP config json file; Error: {e}; File name: {:?}; File content: {}",
             mcp_config_filepath.as_ref(),
             &raw_json,
         ))
     })?;
+
+    resolve_servers_env(&mut config.mcp_servers)?;
     Ok(config.mcp_servers)
+}
+
+pub fn resolve_servers_env(
+    servers: &mut HashMap<String, ServerEntry>,
+) -> Result<(), ChryzantemaError> {
+    servers.retain(|_, entry| match entry {
+        ServerEntry::Stdio(s) => !s.disabled,
+        ServerEntry::Remote(r) => !r.disabled,
+    });
+
+    for (name, entry) in servers.iter_mut() {
+        match entry {
+            ServerEntry::Stdio(StdioServer {
+                command,
+                args,
+                cwd,
+                env,
+                ..
+            }) => {
+                *command = expand_env_vars(command, name, "command")?;
+                for arg in args.iter_mut() {
+                    *arg = expand_env_vars(arg, name, "args")?;
+                }
+                if let Some(dir) = cwd.as_mut() {
+                    *dir = expand_env_vars(dir, name, "cwd")?;
+                }
+                for (k, v) in env.iter_mut() {
+                    *v = expand_env_vars(v, name, &format!("env.{k}"))?;
+                }
+            }
+            ServerEntry::Remote(RemoteServer { url, headers, .. }) => {
+                *url = expand_env_vars(url, name, "url")?;
+                for (k, v) in headers.iter_mut() {
+                    *v = expand_env_vars(v, name, &format!("headers.{k}"))?;
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Expands `${VAR}` and `${VAR:-default}` placeholders using process environment variables.
+pub fn expand_env_vars(
+    input: &str,
+    server_name: &str,
+    field: &str,
+) -> Result<String, ChryzantemaError> {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after_open = &rest[start + 2..];
+        let Some(end) = after_open.find('}') else {
+            return Err(ChryzantemaError::Custom(format!(
+                "Unclosed env placeholder in MCP server '{server_name}' ({field}): {input}"
+            )));
+        };
+
+        let expr = &after_open[..end];
+        let (var_name, default_val) = match expr.split_once(":-") {
+            Some((name, fallback)) => (name.trim(), Some(fallback)),
+            None => (expr.trim(), None),
+        };
+
+        let value = match std::env::var(var_name) {
+            Ok(v) if !v.is_empty() => v,
+            Ok(_) if default_val.is_some() => default_val.unwrap().to_string(),
+            Ok(v) => v,
+            Err(_) => match default_val {
+                Some(fallback) => fallback.to_string(),
+                None => {
+                    return Err(ChryzantemaError::Custom(format!(
+                        "Missing env var '{var_name}' for MCP server '{server_name}' ({field})"
+                    )));
+                }
+            },
+        };
+
+        out.push_str(&value);
+        rest = &after_open[end + 1..];
+    }
+
+    out.push_str(rest);
+    Ok(out)
 }
 
 pub fn extract_tool_text(content: &[ContentBlock]) -> String {

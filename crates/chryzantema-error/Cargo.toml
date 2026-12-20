@@ -1,0 +1,28 @@
+[package]
+name = "chryzantema-error"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+readme.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish = true
+
+[features]
+petal-error = []
+inference-error = ["dep:minijinja", "dep:regex", "communication-error"]
+chryzantema-error = ["petal-error", "inference-error", "dep:tokio", "dep:rmcp", "dep:extism", "dep:config"]
+event-error = ["petal-error", "inference-error"]
+communication-error = []
+client-error = [ "dep:chryzantema-types"]
+
+[dependencies]
+rmcp = {workspace = true, features = ["client"], optional = true } 
+tokio = { workspace = true, optional = true }
+chryzantema-types = { workspace = true, optional = true }
+minijinja = { workspace = true, optional = true }
+extism = { workspace = true, optional = true }
+regex = { workspace = true, optional = true }
+config = { workspace = true, optional = true }
+serde_json = { workspace = true }
+thiserror.workspace = true

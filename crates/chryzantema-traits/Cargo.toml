@@ -2,13 +2,17 @@
 name = "chryzantema-traits"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
+readme.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish = true
 
 [dependencies]
 # Internal workspace dependencies
 chryzantema-types.workspace = true
-chryzantema-proto.workspace = true
+chryzantema-proto = {workspace = true, features = ["petal-metadata", "petal-config"]}
+chryzantema-error = {workspace = true, features = ["chryzantema-error"]}
 
 # External third-party dependencies
-anyhow = "1.0.104"
-async-trait = "0.1.91"
-clap = "4.6.4"
+async-trait.workspace = true

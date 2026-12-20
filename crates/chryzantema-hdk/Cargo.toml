@@ -1,0 +1,27 @@
+[package]
+name = "chryzantema-hdk"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+readme.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish = true
+
+[dependencies]
+tokio.workspace = true
+moka.workspace = true
+dashmap.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+serde_json.workspace = true
+config.workspace = true
+serde.workspace = true
+async-trait.workspace = true
+time.workspace = true
+
+chryzantema-types.workspace = true
+chryzantema-sem.workspace = true
+chryzantema-proto = {workspace = true, features = ["communication", "petal-metadata", "model-metadata", "chat-metadata", "prompt"]}
+chryzantema-error = {workspace = true, features = ["chryzantema-error", "client-error"]}
+chryzantema-config.workspace = true

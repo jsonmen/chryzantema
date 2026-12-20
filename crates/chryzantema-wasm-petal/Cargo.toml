@@ -2,18 +2,28 @@
 name = "chryzantema-wasm-petal"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true 
+readme.workspace = true
+license-file.workspace = true
+repository.workspace = true
+
+publish = false
 
 [dependencies]
 # Internal workspace dependencies
 chryzantema-config.workspace = true
 chryzantema-traits.workspace = true
 chryzantema-types.workspace = true
+chryzantema-sem.workspace = true
+chryzantema-proto = {workspace = true, features = ["petal-config", "petal-metadata"]}
+chryzantema-error = {workspace = true, features = ["chryzantema-error"]}
+chryzantema-functions.workspace = true
 
 # External third-party dependencies
-anyhow = "1.0.104"
-async-trait = "0.1.91"
-extism = "1.30.0"
-futures-util = "0.3.33"
-reqwest = { version = "0.13.4", features = ["stream"] }
-serde_json = "1.0.151"
-tokio = "1.53.1"
+serde.workspace = true
+async-trait.workspace = true
+extism.workspace = true
+reqwest = { workspace = true, features = ["stream"] }
+serde_json.workspace = true
+tokio.workspace = true
+futures-util.workspace = true

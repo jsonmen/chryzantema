@@ -2,9 +2,17 @@
 name = "chryzantema-config"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
+readme.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish = true
 
 [dependencies]
-anyhow = "1.0.103"
-config = { version = "0.15.25", features = ["toml"] }
-directories = "6.0.0"
-serde = { version = "1.0.228", features = ["derive"] }
+chryzantema-error = { workspace = true, features = ["chryzantema-error", "client-error"] }
+chryzantema-proto = {workspace = true, features = ["petal-config"]}
+
+config.workspace = true
+directories.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -86,7 +86,7 @@ Add the flake input and enable the module (defaults to `openai-inference` for fa
 Or run directly without installing:
 
 ```bash
-nix run github:jsonmen/chryzantema
+nix run github:jsonmen/chryzantema#chryzantema-openai
 
 ```
 

@@ -2,6 +2,11 @@
 name = "chryzantema-mcp-petal"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
+readme.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish = false
 
 [dependencies]
 tokio.workspace = true

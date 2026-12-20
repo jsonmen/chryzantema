@@ -74,3 +74,8 @@ http = { version = "1.6.0" }
 [workspace.package]
 version = "0.5.0"
 edition = "2024"
+authors = ["jsonmen (Illia S.)"]
+description = "Unix-socket event runtime in Rust for AI harnesses, combining fault-isolated Rust and Wasm plugins, GGUF/OpenAI inference, and MCP."
+readme = "README.md"
+repository = "https://github.com/jsonmen/chryzantema"
+license-file = "LICENSE"

@@ -2,6 +2,11 @@
 name = "llama-cpp"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
+readme.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish = false
 
 [dependencies]
 # Internal workspace dependencies

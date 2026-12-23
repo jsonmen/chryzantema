@@ -20,6 +20,7 @@ impl ChryzantemaConfig {
                 max_concurrent_wasm_plugins: self.server.max_concurrent_wasm_plugins,
                 stream_buffer_size: self.server.stream_buffer_size,
                 stream_channel_size: self.server.stream_channel_size,
+                petal_event_delimiter: self.server.petal_event_delimiter.clone(),
                 version: self.server.version.clone(),
             })
             .map_err(|_| {

@@ -27,20 +27,20 @@ impl ToolDecision {
 
 /// Checks whether `tool_name` (expected as `"petal_name::tool_name"`) matches a single
 /// pattern entry formatted either as `"petal_name"` or `"petal_name::tool_name"`.
-pub fn matches_tool_pattern(tool_name: &str, pattern: &str) -> bool {
-    if pattern.contains("::") {
+pub fn matches_tool_pattern(tool_name: &str, pattern: &str, petal_event_delimiter: &str) -> bool {
+    if pattern.contains(petal_event_delimiter) {
         tool_name == pattern
     } else {
-        let prefix = format!("{}::", pattern);
+        let prefix = format!("{}{}", pattern, petal_event_delimiter);
         tool_name.starts_with(&prefix) || tool_name == pattern
     }
 }
 
 /// Checks whether `tool_name` matches any pattern in `tool_list`.
-pub fn is_tool_in_list(tool_name: &str, tool_list: &[String]) -> bool {
+pub fn is_tool_in_list(tool_name: &str, tool_list: &[String], petal_event_delimiter: &str) -> bool {
     tool_list
         .iter()
-        .any(|pattern| matches_tool_pattern(tool_name, pattern))
+        .any(|pattern| matches_tool_pattern(tool_name, pattern, petal_event_delimiter))
 }
 
 impl ToolSettings {
@@ -50,16 +50,21 @@ impl ToolSettings {
     pub fn filter_initial_tools(
         &self,
         tools: &[crate::petal_metadata::ToolDefinition],
+        petal_event_delimiter: &str,
     ) -> Vec<crate::petal_metadata::ToolDefinition> {
         match (&self.tool_allowlist, &self.tool_blocklist) {
             (Some(allowlist), _) => tools
                 .iter()
-                .filter(|tool| is_tool_in_list(&tool.function.name, allowlist))
+                .filter(|tool| {
+                    is_tool_in_list(&tool.function.name, allowlist, petal_event_delimiter)
+                })
                 .cloned()
                 .collect(),
             (None, Some(blocklist)) => tools
                 .iter()
-                .filter(|tool| !is_tool_in_list(&tool.function.name, blocklist))
+                .filter(|tool| {
+                    !is_tool_in_list(&tool.function.name, blocklist, petal_event_delimiter)
+                })
                 .cloned()
                 .collect(),
             (None, None) => tools.to_vec(),
@@ -67,20 +72,25 @@ impl ToolSettings {
     }
 
     /// Step 3: Runtime evaluation for a single tool name against a given list.
-    pub fn tool_matches(&self, tool_name: &str, list: &Option<Vec<String>>) -> bool {
+    pub fn tool_matches(
+        &self,
+        tool_name: &str,
+        list: &Option<Vec<String>>,
+        petal_event_delimiter: &str,
+    ) -> bool {
         list.as_ref()
-            .map(|entries| is_tool_in_list(tool_name, entries))
+            .map(|entries| is_tool_in_list(tool_name, entries, petal_event_delimiter))
             .unwrap_or(false)
     }
 
     /// Evaluates a single tool name with priority: `Deny > Ask > Allow`.
-    pub fn evaluate_tool(&self, tool_name: &str) -> ToolDecision {
+    pub fn evaluate_tool(&self, tool_name: &str, petal_event_delimiter: &str) -> ToolDecision {
         let name = tool_name.to_string();
-        if self.tool_matches(tool_name, &self.deny_tools) {
+        if self.tool_matches(tool_name, &self.deny_tools, petal_event_delimiter) {
             ToolDecision::Deny(name)
-        } else if self.tool_matches(tool_name, &self.ask_tools) {
+        } else if self.tool_matches(tool_name, &self.ask_tools, petal_event_delimiter) {
             ToolDecision::Ask(name)
-        } else if self.tool_matches(tool_name, &self.allow_tools) {
+        } else if self.tool_matches(tool_name, &self.allow_tools, petal_event_delimiter) {
             ToolDecision::Allow(name)
         } else {
             ToolDecision::Allow(name)
@@ -91,10 +101,11 @@ impl ToolSettings {
     pub fn evaluate_tools(
         &self,
         tools: &[crate::petal_metadata::ToolDefinition],
+        petal_event_delimiter: &str,
     ) -> Vec<ToolDecision> {
         tools
             .iter()
-            .map(|tool| self.evaluate_tool(&tool.function.name))
+            .map(|tool| self.evaluate_tool(&tool.function.name, petal_event_delimiter))
             .collect()
     }
 }
@@ -123,32 +134,33 @@ mod tests {
 
     #[test]
     fn test_initial_and_runtime_filtering() {
+        let delimiter = "--";
         let tools = vec![
-            make_tool("fs::read_file"),
-            make_tool("fs::delete_file"),
-            make_tool("net::http_get"),
+            make_tool("fs--read_file"),
+            make_tool("fs--delete_file"),
+            make_tool("net--http_get"),
         ];
 
         let settings = ToolSettings {
             // Both defined -> allowlist wins
-            tool_allowlist: Some(vec!["fs".to_string(), "net::http_get".to_string()]),
-            tool_blocklist: Some(vec!["fs::delete_file".to_string()]),
+            tool_allowlist: Some(vec!["fs".to_string(), "net--http_get".to_string()]),
+            tool_blocklist: Some(vec!["fs--delete_file".to_string()]),
             // Runtime priority: Deny > Ask > Allow
             allow_tools: Some(vec!["fs".to_string()]),
-            ask_tools: Some(vec!["fs::delete_file".to_string()]),
-            deny_tools: Some(vec!["fs::delete_file".to_string()]),
+            ask_tools: Some(vec!["fs--delete_file".to_string()]),
+            deny_tools: Some(vec!["fs--delete_file".to_string()]),
         };
 
-        let initial = settings.filter_initial_tools(&tools);
+        let initial = settings.filter_initial_tools(&tools, delimiter);
         assert_eq!(initial.len(), 3);
 
-        let decisions = settings.evaluate_tools(&initial);
+        let decisions = settings.evaluate_tools(&initial, delimiter);
         assert_eq!(
             decisions,
             vec![
-                ToolDecision::Allow("fs::read_file".to_string()),
-                ToolDecision::Deny("fs::delete_file".to_string()), // Denied beats Ask & Allow
-                ToolDecision::Allow("net::http_get".to_string()),
+                ToolDecision::Allow("fs--read_file".to_string()),
+                ToolDecision::Deny("fs--delete_file".to_string()), // Denied beats Ask & Allow
+                ToolDecision::Allow("net--http_get".to_string()),
             ]
         );
     }

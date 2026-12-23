@@ -14,6 +14,7 @@ pub struct ServerConfig {
     pub event_channel_capacity: usize,
     pub event_response_channel_capacity: usize,
     pub special_event_channel_capacity: usize,
+    pub petal_event_delimiter: String,
     pub version: String,
 }
 
@@ -42,6 +43,7 @@ impl Default for ServerConfig {
             event_channel_capacity: 32,
             event_response_channel_capacity: 32,
             special_event_channel_capacity: 32,
+            petal_event_delimiter: String::from("--"),
             version: CORE_VERSION.to_string(),
         }
     }
@@ -54,4 +56,5 @@ pub struct PublicServerConfig {
     pub max_concurrent_wasm_plugins: usize,
     pub stream_buffer_size: usize,
     pub stream_channel_size: usize,
+    pub petal_event_delimiter: String,
 }

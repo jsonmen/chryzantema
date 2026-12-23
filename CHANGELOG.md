@@ -120,3 +120,19 @@
 - **Sampling:** Penalties sampler now receives the model's vocab size (`n_vocab`), as required by newer `llama.cpp`.
 - **UTF-8 Output:** Incremental decoder is now flushed at EOG, so trailing multi-byte characters are no longer dropped from responses.
 - **Config Robustness:** Directory/config resolution propagates typed errors instead of `unwrap()` panics.
+
+## **[0.5.1] 2026-12-23**
+
+#### Added
+
+* **Configurable Tool Delimiter:** Added `petal_event_delimiter` to `ServerConfig` and `PublicServerConfig` (wired through `ChryzantemaConfig` and context managers) so tool naming, lookup, filtering, and evaluation can use a custom separator instead of hardcoded `::`.
+
+#### Changed
+
+* **Default Tool Name Delimiter *(breaking)*:** Changed the default `petal_event_delimiter` from `::` to `--` (e.g., `petal--tool`) to avoid provider rejections on `::`, affecting tool definitions, `get_tool` parsing, and allow/block/ask/deny pattern matching.
+* **Protocol & Filtering Signatures *(breaking)*:** Updated `PetalMetadata::get_all_tool_definitions` and `tool_filtering` functions/methods (`matches_tool_pattern`, `is_tool_in_list`, `ToolSettings` methods) to take `petal_event_delimiter`.
+
+* **Workspace Metadata:** Enabled `description.workspace = true` in `petals/openai-api/Cargo.toml`.
+
+#### Fixed
+* **Empty Schema Types:** Added `SchemaType::is_empty()` and skipped serializing empty `PropertyDescription.type` values.

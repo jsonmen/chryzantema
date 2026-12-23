@@ -40,6 +40,15 @@ impl From<&str> for SchemaType {
     }
 }
 
+impl SchemaType {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            SchemaType::Single(s) => s.trim().is_empty(),
+            SchemaType::Array(v) => v.is_empty(),
+        }
+    }
+}
+
 impl Default for SchemaType {
     fn default() -> Self {
         SchemaType::Single(String::new())
@@ -48,7 +57,7 @@ impl Default for SchemaType {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PropertyDescription {
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type", skip_serializing_if = "SchemaType::is_empty", default)]
     pub type_: SchemaType,
 
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -130,13 +139,17 @@ impl PetalMetadata {
     }
 
     /// Retrieves ALL tools for this petal, prefixing the tool name with `petal_name::`.
-    pub fn get_all_tool_definitions(&self, petal_name: &str) -> Vec<ToolDefinition> {
+    pub fn get_all_tool_definitions(
+        &self,
+        petal_name: &str,
+        petal_event_delimiter: &str,
+    ) -> Vec<ToolDefinition> {
         self.events
             .iter()
             .map(|(tool_name, event)| ToolDefinition {
                 type_: "function".to_string(),
                 function: FunctionDefinition {
-                    name: format!("{}::{}", petal_name, tool_name),
+                    name: format!("{}{}{}", petal_name, petal_event_delimiter, tool_name),
                     description: event.description.clone(),
                     parameters: ParametersSchema {
                         type_: "object".to_string(),
@@ -453,11 +466,11 @@ mod tests {
             events,
         };
 
-        let all = meta.get_all_tool_definitions("petal");
+        let all = meta.get_all_tool_definitions("petal", "--");
         assert_eq!(all.len(), 2);
         let mut names: Vec<_> = all.iter().map(|t| t.function.name.clone()).collect();
         names.sort();
-        assert_eq!(names, vec!["petal::a", "petal::b"]);
+        assert_eq!(names, vec!["petal--a", "petal--b"]);
         assert!(all.iter().all(|t| t.type_ == "function"));
         assert!(all.iter().all(|t| t.function.parameters.type_ == "object"));
     }

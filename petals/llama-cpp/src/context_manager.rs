@@ -19,6 +19,7 @@ pub struct ContextManager<'a> {
     function_regex: Option<Regex>,
     parameter_regex: Option<Regex>,
     tool_settings: ToolSettings,
+    petal_event_delimiter: String,
 }
 
 impl<'a> ContextManager<'a> {
@@ -56,6 +57,7 @@ impl<'a> ContextManager<'a> {
             function_regex: function_regex.as_deref().map(Regex::new).transpose()?,
             parameter_regex: parameter_regex.as_deref().map(Regex::new).transpose()?,
             tool_settings,
+            petal_event_delimiter: psc.petal_event_delimiter.clone(),
         })
     }
 
@@ -63,15 +65,16 @@ impl<'a> ContextManager<'a> {
         list_name: &str,
         patterns: Option<&Vec<String>>,
         known_tools: &[String],
+        petal_event_delimiter: &str,
     ) {
         let Some(entries) = patterns else {
             return;
         };
 
         for pattern in entries {
-            let matched = known_tools
-                .iter()
-                .any(|tool| is_tool_in_list(tool, std::slice::from_ref(pattern)));
+            let matched = known_tools.iter().any(|tool| {
+                is_tool_in_list(tool, std::slice::from_ref(pattern), petal_event_delimiter)
+            });
             if !matched {
                 warn!(
                     list = list_name,
@@ -122,7 +125,12 @@ impl<'a> ContextManager<'a> {
             ("ask_tools", self.tool_settings.ask_tools.as_ref()),
             ("deny_tools", self.tool_settings.deny_tools.as_ref()),
         ] {
-            Self::warn_unknown_patterns(list_name, list, &known_tool_names);
+            Self::warn_unknown_patterns(
+                list_name,
+                list,
+                &known_tool_names,
+                &self.petal_event_delimiter,
+            );
         }
 
         self.tools = match (
@@ -131,13 +139,20 @@ impl<'a> ContextManager<'a> {
         ) {
             (Some(allow), _) => all_tools
                 .into_iter()
-                .filter(|(name, _)| name.as_deref().is_some_and(|n| is_tool_in_list(n, allow)))
+                .filter(|(name, _)| {
+                    name.as_deref()
+                        .is_some_and(|n| is_tool_in_list(n, allow, &self.petal_event_delimiter))
+                })
                 .map(|(_, raw)| raw)
                 .collect(),
 
             (None, Some(block)) => all_tools
                 .into_iter()
-                .filter(|(name, _)| !name.as_deref().is_some_and(|n| is_tool_in_list(n, block)))
+                .filter(|(name, _)| {
+                    !name
+                        .as_deref()
+                        .is_some_and(|n| is_tool_in_list(n, block, &self.petal_event_delimiter))
+                })
                 .map(|(_, raw)| raw)
                 .collect(),
 
@@ -255,9 +270,11 @@ impl<'a> ContextManager<'a> {
         };
 
         let (petal_name, event_name) = function_name
-            .split_once("::")
+            .split_once(&self.petal_event_delimiter)
             .ok_or_else(|| InferenceError::invalid_tool_name(&function_name))?;
-        let decision = self.tool_settings.evaluate_tool(&function_name);
+        let decision = self
+            .tool_settings
+            .evaluate_tool(&function_name, &self.petal_event_delimiter);
 
         match decision {
             ToolDecision::Deny(name) => {

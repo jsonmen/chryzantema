@@ -14,6 +14,7 @@ pub struct OpenAiContextManager {
     pub tools: Vec<Value>,
     pub tool_settings: ToolSettings,
     hdk_client: Mutex<Client>,
+    pub petal_event_delimiter: String,
 }
 
 impl OpenAiContextManager {
@@ -50,6 +51,7 @@ impl OpenAiContextManager {
             tools: Vec::new(),
             tool_settings,
             hdk_client: Mutex::new(client),
+            petal_event_delimiter: psc.petal_event_delimiter.clone(),
         })
     }
 
@@ -57,15 +59,16 @@ impl OpenAiContextManager {
         list_name: &str,
         patterns: Option<&Vec<String>>,
         known_tools: &[String],
+        petal_event_delimiter: &str,
     ) {
         let Some(entries) = patterns else {
             return;
         };
 
         for pattern in entries {
-            let matched = known_tools
-                .iter()
-                .any(|tool| is_tool_in_list(tool, std::slice::from_ref(pattern)));
+            let matched = known_tools.iter().any(|tool| {
+                is_tool_in_list(tool, std::slice::from_ref(pattern), petal_event_delimiter)
+            });
             if !matched {
                 warn!(
                     list = list_name,
@@ -83,12 +86,19 @@ impl OpenAiContextManager {
         ) {
             (Some(allow), _) => all_tools
                 .into_iter()
-                .filter(|(name, _)| name.as_deref().is_some_and(|n| is_tool_in_list(n, allow)))
+                .filter(|(name, _)| {
+                    name.as_deref()
+                        .is_some_and(|n| is_tool_in_list(n, allow, &self.petal_event_delimiter))
+                })
                 .map(|(_, tool)| tool)
                 .collect(),
             (None, Some(block)) => all_tools
                 .into_iter()
-                .filter(|(name, _)| !name.as_deref().is_some_and(|n| is_tool_in_list(n, block)))
+                .filter(|(name, _)| {
+                    !name
+                        .as_deref()
+                        .is_some_and(|n| is_tool_in_list(n, block, &self.petal_event_delimiter))
+                })
                 .map(|(_, tool)| tool)
                 .collect(),
             (None, None) => all_tools.into_iter().map(|(_, tool)| tool).collect(),
@@ -130,7 +140,12 @@ impl OpenAiContextManager {
             ("ask_tools", self.tool_settings.ask_tools.as_ref()),
             ("deny_tools", self.tool_settings.deny_tools.as_ref()),
         ] {
-            Self::warn_unknown_patterns(list_name, list, &known_tool_names);
+            Self::warn_unknown_patterns(
+                list_name,
+                list,
+                &known_tool_names,
+                &self.petal_event_delimiter,
+            );
         }
 
         self.tools = self.filter_initial_tools(all_tools);
@@ -199,7 +214,7 @@ impl OpenAiContextManager {
         arguments_json: &str,
     ) -> Result<String, InferenceError> {
         let (petal_name, event_name) = function_name
-            .split_once("::")
+            .split_once(&self.petal_event_delimiter)
             .ok_or_else(|| InferenceError::invalid_tool_name(function_name))?;
 
         let args_value: Value = if arguments_json.trim().is_empty() {
@@ -209,7 +224,10 @@ impl OpenAiContextManager {
                 .map_err(|e| InferenceError::invalid_json("tool arguments", arguments_json, e))?
         };
 
-        match self.tool_settings.evaluate_tool(function_name) {
+        match self
+            .tool_settings
+            .evaluate_tool(function_name, &self.petal_event_delimiter)
+        {
             ToolDecision::Deny(name) => {
                 return Ok(format!(
                     "Tool error: trying to call tool '{name}' from deny list."

@@ -284,7 +284,10 @@ impl PetalManager {
                     let petal_name = entry.key();
                     let metadata = entry.value();
 
-                    for tool_def in metadata.get_all_tool_definitions(petal_name) {
+                    for tool_def in metadata.get_all_tool_definitions(
+                        petal_name,
+                        &self.config.server.petal_event_delimiter,
+                    ) {
                         match serde_json::to_value(&tool_def) {
                             Ok(val) => all_tools.push(val),
                             Err(e) => {
@@ -303,7 +306,9 @@ impl PetalManager {
             }
             "get_tool" => {
                 if let Types::Value(serde_json::Value::String(tool_query)) = payload {
-                    let parts: Vec<&str> = tool_query.splitn(2, "::").collect();
+                    let parts: Vec<&str> = tool_query
+                        .splitn(2, &self.config.server.petal_event_delimiter)
+                        .collect();
 
                     if parts.len() == 2 {
                         let petal_name = parts[0];

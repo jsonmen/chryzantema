@@ -136,3 +136,14 @@
 
 #### Fixed
 * **Empty Schema Types:** Added `SchemaType::is_empty()` and skipped serializing empty `PropertyDescription.type` values.
+
+## **[0.5.2] 2026-12-24**
+
+#### Added
+
+- **Reasoning Effort Support:** Added `reasoning_effort` to `Prompt` and `supported_reasoning_efforts` to `OpenAiModelParameters` (with serde default)
+- **OpenAI Reasoning Payload:** Updated `openai-api` to forward `reasoning_effort` and use `max_completion_tokens` (omitting `temperature`) when reasoning effort is active
+
+#### Changed
+
+- **Protocol & HDK Signatures *(breaking)*:** Updated `Prompt`, `OpenAiModelParameters`, and `InferenceExt` (`ask_text`, `ask_user`) to carry `reasoning_effort`

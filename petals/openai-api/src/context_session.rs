@@ -43,6 +43,7 @@ impl OpenAiContextSession {
         model_params: &OpenAiModelParameters,
         role: String,
         message: String,
+        reasoning_effort: String,
     ) -> Result<String, InferenceError> {
         let api_key = resolve_openai_api_key()?;
         let chat_mode = self.is_chat_mode();
@@ -61,6 +62,9 @@ impl OpenAiContextSession {
         );
         let mut reply_text = String::new();
 
+        let effort = reasoning_effort.trim().to_ascii_lowercase();
+        let use_reasoning_effort = !effort.is_empty() && effort != "none";
+
         for _step in 0..MAX_TOOL_STEPS {
             let (messages, tools) = {
                 let mgr = self.context_manager.read().await;
@@ -74,11 +78,17 @@ impl OpenAiContextSession {
             if !tools.is_empty() {
                 payload["tools"] = Value::Array(tools);
             }
-            if let Some(temp) = model_params.temperature {
+            if use_reasoning_effort {
+                payload["reasoning_effort"] = json!(effort);
+            } else if let Some(temp) = model_params.temperature {
                 payload["temperature"] = json!(temp);
             }
             if let Some(max_tokens) = model_params.max_tokens {
-                payload["max_tokens"] = json!(max_tokens);
+                if use_reasoning_effort {
+                    payload["max_completion_tokens"] = json!(max_tokens);
+                } else {
+                    payload["max_tokens"] = json!(max_tokens);
+                }
             }
 
             let resp = self

@@ -266,8 +266,19 @@ pub struct OpenAiModelParameters {
     pub max_tokens: Option<u32>,
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
+    #[serde(default = "default_reasoning_efforts")]
+    pub supported_reasoning_efforts: Vec<String>,
 }
-
+fn default_reasoning_efforts() -> Vec<String> {
+    vec![
+        "none".to_string(),
+        "low".to_string(),
+        "medium".to_string(),
+        "high".to_string(),
+        "xhigh".to_string(),
+        "max".to_string(),
+    ]
+}
 fn default_base_url() -> String {
     "https://api.openai.com/v1".to_string()
 }
@@ -572,6 +583,7 @@ mod tests {
             temperature: None,
             max_tokens: None,
             timeout_secs: 1000,
+            supported_reasoning_efforts: default_reasoning_efforts(),
         };
         let json = serde_json::to_string(&original).unwrap();
         let back: OpenAiModelParameters = serde_json::from_str(&json).unwrap();
@@ -678,6 +690,8 @@ mod tests {
                     temperature: None,
                     max_tokens: Some(100),
                     timeout_secs: 100,
+
+                    supported_reasoning_efforts: default_reasoning_efforts(),
                 },
                 tool_settings: ToolSettings::default(),
             },

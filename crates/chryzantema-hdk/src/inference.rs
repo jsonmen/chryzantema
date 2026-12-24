@@ -37,6 +37,7 @@ pub trait InferenceExt {
         role: impl Into<String> + Send,
         message: impl Into<String> + Send,
         stream: bool,
+        reasoning_effort: String,
     ) -> Result<String, ClientError>;
 
     /// Runs inference with explicit approval and timeout handling.
@@ -141,6 +142,7 @@ pub trait InferenceExt {
         &self,
         message: impl Into<String> + Send,
         stream: bool,
+        reasoning_effort: String,
     ) -> Result<String, ClientError>;
 }
 
@@ -155,10 +157,12 @@ impl InferenceExt for Client {
         role: impl Into<String> + Send,
         message: impl Into<String> + Send,
         stream: bool,
+        reasoning_effort: String,
     ) -> Result<String, ClientError> {
         let prompt = Prompt {
             role: role.into(),
             message: message.into(),
+            reasoning_effort,
             stream,
         };
         self.ask(prompt).await
@@ -405,7 +409,9 @@ impl InferenceExt for Client {
         &self,
         message: impl Into<String> + Send,
         stream: bool,
+        reasoning_effort: String,
     ) -> Result<String, ClientError> {
-        self.ask_text("user", message, stream).await
+        self.ask_text("user", message, stream, reasoning_effort)
+            .await
     }
 }

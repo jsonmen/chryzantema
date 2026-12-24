@@ -124,7 +124,12 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
 
             let (_, ctx_session) = require_active_context_session(&active_model, &session)?;
             let response_text = ctx_session
-                .ask(&session.model_config, prompt.role, prompt.message)
+                .ask(
+                    &session.model_config,
+                    prompt.role,
+                    prompt.message,
+                    prompt.reasoning_effort,
+                )
                 .await?;
 
             // Keep http_client alive for the duration of the async request.

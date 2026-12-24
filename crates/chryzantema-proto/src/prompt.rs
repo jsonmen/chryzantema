@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub struct Prompt {
     pub role: String,
     pub message: String,
+    pub reasoning_effort: String,
     #[serde(default = "default_stream_false")]
     pub stream: bool,
 }

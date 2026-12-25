@@ -186,7 +186,12 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
                 || !session.contexts.contains_key(&current_ctx);
 
             if needs_new_context {
-                let ctx_session = OpenAiContextSession::new(mgr, http_client, true);
+                let ctx_session = OpenAiContextSession::new(
+                    mgr,
+                    http_client,
+                    true,
+                    session.model_config.api_type.clone(),
+                );
                 session.contexts.insert(new_ctx_name.clone(), ctx_session);
                 session.set_current_context_name(new_ctx_name);
             } else if let Some(existing) = session.get_context_session(&current_ctx) {
@@ -309,7 +314,7 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
 
             // Verify API key is available in env or OS keyring.
             let _ = resolve_openai_api_key()?;
-
+            tracing::info!(params = ? params, "wtf2");
             let initial_ctx_name = OpenAiSession::generate_context_name();
             let session = Arc::new(OpenAiSession::new(
                 initial_ctx_name,
@@ -441,7 +446,12 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
             )
             .await?;
 
-            let ctx_session = OpenAiContextSession::new(mgr, http_client, true);
+            let ctx_session = OpenAiContextSession::new(
+                mgr,
+                http_client,
+                true,
+                session.model_config.api_type.clone(),
+            );
             session.contexts.insert(new_ctx_name.clone(), ctx_session);
 
             if session.get_current_context_name().trim().is_empty() {
@@ -480,7 +490,12 @@ pub fn register_events(plugin: &mut Petal<OpenAiContext>) {
             )
             .await?;
 
-            let ctx_session = OpenAiContextSession::new(mgr, http_client, true);
+            let ctx_session = OpenAiContextSession::new(
+                mgr,
+                http_client,
+                true,
+                session.model_config.api_type.clone(),
+            );
             session.contexts.insert(new_ctx_name.clone(), ctx_session);
             session.set_current_context_name(new_ctx_name.clone());
 

@@ -147,3 +147,13 @@
 #### Changed
 
 - **Protocol & HDK Signatures *(breaking)*:** Updated `Prompt`, `OpenAiModelParameters`, and `InferenceExt` (`ask_text`, `ask_user`) to carry `reasoning_effort`
+
+## **[0.5.3] 2026-12-25**
+
+#### Added
+
+- **OpenAI Responses API Support:** Added `ApiType` (`ChatCompletion`, `Response`) to `OpenAiModelParameters` (defaulting to `ChatCompletion` via serde) and implemented `/responses` execution, tool conversion, reasoning/output token mapping, and multi-turn `function_call` / `function_call_output` handling in `openai-api`
+
+#### Changed
+
+- **Session Construction (`openai-api`):** Updated `OpenAiContextSession::new` to accept `ApiType` from the active model configuration

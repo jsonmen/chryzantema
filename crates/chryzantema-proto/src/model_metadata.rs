@@ -256,6 +256,11 @@ fn default_system_prompt() -> String {
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum ApiType {
+    ChatCompletion,
+    Response,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenAiModelParameters {
     pub model: String,
     #[serde(default = "default_base_url")]
@@ -268,6 +273,11 @@ pub struct OpenAiModelParameters {
     pub timeout_secs: u64,
     #[serde(default = "default_reasoning_efforts")]
     pub supported_reasoning_efforts: Vec<String>,
+    #[serde(default = "default_api_type")]
+    pub api_type: ApiType,
+}
+fn default_api_type() -> ApiType {
+    ApiType::ChatCompletion
 }
 fn default_reasoning_efforts() -> Vec<String> {
     vec![
@@ -584,6 +594,7 @@ mod tests {
             max_tokens: None,
             timeout_secs: 1000,
             supported_reasoning_efforts: default_reasoning_efforts(),
+            api_type: default_api_type(),
         };
         let json = serde_json::to_string(&original).unwrap();
         let back: OpenAiModelParameters = serde_json::from_str(&json).unwrap();
@@ -690,8 +701,8 @@ mod tests {
                     temperature: None,
                     max_tokens: Some(100),
                     timeout_secs: 100,
-
                     supported_reasoning_efforts: default_reasoning_efforts(),
+                    api_type: default_api_type(),
                 },
                 tool_settings: ToolSettings::default(),
             },

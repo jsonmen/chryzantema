@@ -502,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "chryzantema-config",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-config"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "chryzantema-error",
  "chryzantema-proto",
@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-core"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "chryzantema-error",
  "chryzantema-pm",
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-error"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "chryzantema-types",
  "config",
@@ -566,7 +566,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-functions"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "chryzantema-config",
  "chryzantema-error",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-hdk"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "async-trait",
  "chryzantema-config",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-mcp-petal"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "async-trait",
  "chryzantema-config",
@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-petal"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "async-trait",
  "chryzantema-error",
@@ -629,7 +629,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-pm"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "chryzantema-config",
  "chryzantema-error",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-proto"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "chryzantema-error",
  "chryzantema-types",
@@ -661,7 +661,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-sem"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "chryzantema-config",
  "chryzantema-error",
@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-traits"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "async-trait",
  "chryzantema-error",
@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-types"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "extism-pdk",
  "serde",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "chryzantema-wasm-petal"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "async-trait",
  "chryzantema-config",
@@ -2320,7 +2320,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "llama-cpp"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -2689,7 +2689,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openai-api"
-version = "0.5.1"
+version = "0.5.3"
 dependencies = [
  "arc-swap",
  "async-trait",
